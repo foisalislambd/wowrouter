@@ -77,7 +77,7 @@ func (s *Server) proxyAdapted(w http.ResponseWriter, r *http.Request, source, ke
 	}
 	defer resp.Body.Close()
 	s.noteQuota(route, resp.StatusCode, resp.Header)
-	if resp.StatusCode == http.StatusUnauthorized && route.Protocol == catalog.ProtocolOAuthDevice && r.Context().Value(oauthRefreshKey{}) == nil && s.refreshOAuth(r.Context(), route) {
+	if resp.StatusCode == http.StatusUnauthorized && r.Context().Value(oauthRefreshKey{}) == nil && s.refreshOAuth(r.Context(), route) {
 		route.APIKey = s.reloadedKey(route)
 		r = r.WithContext(context.WithValue(r.Context(), oauthRefreshKey{}, true))
 		return s.proxyAdapted(w, r, source, keyID, route, body, started, retry)
@@ -234,6 +234,9 @@ func (s *Server) refreshOAuth(ctx context.Context, route store.Route) bool {
 	form.Set("grant_type", "refresh_token")
 	form.Set("refresh_token", token.RefreshToken)
 	form.Set("client_id", token.ClientID)
+	if token.ClientSecret != "" {
+		form.Set("client_secret", token.ClientSecret)
+	}
 	header := http.Header{}
 	header.Set("Content-Type", "application/x-www-form-urlencoded")
 	header.Set("Accept", "application/json")
@@ -252,6 +255,7 @@ func (s *Server) refreshOAuth(ctx context.Context, route store.Route) bool {
 	}
 	next.TokenURL = token.TokenURL
 	next.ClientID = token.ClientID
+	next.ClientSecret = token.ClientSecret
 	saved := oauthflow.Encode(next)
 	if _, err := s.Store.UpdateProvider(route.Model.ProviderSlug, store.ProviderUpdate{APIKey: &saved}); err != nil {
 		return false

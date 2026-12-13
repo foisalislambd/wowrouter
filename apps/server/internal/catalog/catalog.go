@@ -71,6 +71,25 @@ func All() []Provider {
 }
 
 // SupportsChat reports protocols the combo and auto ranker can call.
+// ConnectKind is how a person adds the provider: apikey, oauth, web, or local.
+func ConnectKind(provider Provider) string {
+	switch provider.Protocol {
+	case ProtocolOllama:
+		return "local"
+	case ProtocolUnsupported:
+		if provider.Category == "Web Cookie" || strings.Contains(strings.ToLower(provider.Slug), "-web") {
+			return "web"
+		}
+	}
+	if _, ok := OAuth(provider.Slug); ok {
+		return "oauth"
+	}
+	if provider.Protocol == ProtocolSession {
+		return "web"
+	}
+	return "apikey"
+}
+
 func SupportsChat(protocol string) bool {
 	switch protocol {
 	case ProtocolOpenAIChat, ProtocolAnthropic, ProtocolGemini, ProtocolOllama, ProtocolCohere,

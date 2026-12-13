@@ -76,6 +76,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/providers/{slug}/oauth/device", s.oauthDevice)
 	mux.HandleFunc("POST /api/providers/{slug}/oauth/poll", s.oauthPoll)
 	mux.HandleFunc("POST /api/providers/{slug}/oauth/start", s.oauthPKCE)
+	mux.HandleFunc("POST /api/providers/{slug}/oauth/exchange", s.oauthExchange)
 	mux.HandleFunc("GET /oauth/callback", s.oauthCallback)
 	mux.HandleFunc("POST /v1/embeddings", s.gatewayEmbeddings)
 	mux.HandleFunc("POST /v1/audio/transcriptions", s.gatewayAudio)

@@ -70,8 +70,18 @@ func TestCodexUsesResponsesAndWebProvidersAreHidden(t *testing.T) {
 	if _, ok := OAuth("github-copilot"); !ok {
 		t.Fatal("github copilot oauth missing")
 	}
-	if _, ok := OAuth("codex"); !ok {
-		t.Fatal("codex oauth missing")
+	codexAuth, ok := OAuth("codex")
+	if !ok || codexAuth.ClientID == "" || codexAuth.Extra["prompt"] != "login" {
+		t.Fatal("codex public client missing")
+	}
+	if kimi, ok := OAuth("kimi-coding"); !ok || kimi.ClientID == "" {
+		t.Fatal("kimi public client missing")
+	}
+	if xai, ok := OAuth("xai-oauth"); !ok || xai.ClientID == "" {
+		t.Fatal("xai public client missing")
+	}
+	if claude, ok := OAuth("anthropic"); !ok || claude.ClientID == "" || claude.RedirectURI == "" {
+		t.Fatal("claude code public client missing")
 	}
 }
 

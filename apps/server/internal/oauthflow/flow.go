@@ -27,6 +27,7 @@ type Token struct {
 	RefreshToken string `json:"refresh_token"`
 	TokenURL     string `json:"token_url,omitempty"`
 	ClientID     string `json:"client_id,omitempty"`
+	ClientSecret string `json:"client_secret,omitempty"`
 	ExpiresIn    int    `json:"expires_in"`
 }
 
@@ -112,7 +113,7 @@ func Verifier() (verifier, challenge string, err error) {
 }
 
 // AuthURL is the browser URL for a public PKCE client.
-func AuthURL(authorize, clientID, redirect, challenge, state, scope string) (string, error) {
+func AuthURL(authorize, clientID, redirect, challenge, state, scope string, extra map[string]string) (string, error) {
 	parsed, err := url.Parse(authorize)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 		return "", errors.New("authorize URL must be absolute")
@@ -126,6 +127,11 @@ func AuthURL(authorize, clientID, redirect, challenge, state, scope string) (str
 	query.Set("state", state)
 	if scope != "" {
 		query.Set("scope", scope)
+	}
+	for key, value := range extra {
+		if value != "" {
+			query.Set(key, value)
+		}
 	}
 	parsed.RawQuery = query.Encode()
 	return parsed.String(), nil

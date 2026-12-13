@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"airoute/server/internal/catalog"
+	"airoute/server/internal/oauthflow"
 	"airoute/server/internal/provider/adapt"
 	"airoute/server/internal/provider/openai"
 	"airoute/server/internal/store"
@@ -210,11 +211,15 @@ func (s *Server) passAnthropic(w http.ResponseWriter, r *http.Request, keyID str
 	for key, value := range route.CustomHeaders {
 		header.Set(key, value)
 	}
+	secret := route.APIKey
+	if access := oauthflow.Decode(secret).AccessToken; access != "" {
+		secret = access
+	}
 	if catalog.UsesSessionCookie(route.Model.ProviderSlug) {
-		openai.ApplyCredential(header, route.APIKey, true)
+		openai.ApplyCredential(header, secret, true)
 	} else {
-		header.Set("x-api-key", route.APIKey)
-		header.Set("Authorization", "Bearer "+route.APIKey)
+		header.Set("x-api-key", secret)
+		header.Set("Authorization", "Bearer "+secret)
 	}
 	resp, err := s.OpenAI.Send(r.Context(), http.MethodPost, adapt.AnthropicURL(route.BaseURL), upstream, header)
 	if err != nil {

@@ -135,6 +135,28 @@ WowRouter groups the pages so the sidebar stays short. A row that says "section 
 
 Sidebar groups in OmniRoute (Home, OmniProxy, Compression, Tools, Integrations, Proxy, Analytics, Logs, System, Costs, Audit, Devtools, Agentic, Gamification, Media, Batch, Configuration, Help) are the sections Router, Work, Access, Observe, and System in the WowRouter sidebar.
 
+## Public sign-in clients
+
+Codex, xAI, Kimi Code, Claude Code, Antigravity, and GitHub Copilot sign in with the same public PKCE or device client identifiers OmniRoute ships. Those identifiers are installed-app client ids, not per-user secrets. Leave the client id field empty. `CODEX_OAUTH_CLIENT_ID`, `XAI_OAUTH_CLIENT_ID`, `KIMI_CODING_OAUTH_CLIENT_ID`, `CLAUDE_OAUTH_CLIENT_ID`, `ANTIGRAVITY_OAUTH_CLIENT_ID`, `ANTIGRAVITY_OAUTH_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, and `GHE_COPILOT_OAUTH_CLIENT_ID` replace the default when set. Kilo Code does not publish a client id, so that button still needs `KILOCODE_OAUTH_CLIENT_ID`.
+
+Claude Code's redirect is `https://platform.claude.com/oauth/code/callback`. After the browser lands there, paste the callback URL back into the provider page. A saved refresh token is exchanged on the next 401 for every provider, not only device-code providers.
+
+## What a private client still requires
+
+These providers are still not callable. Each one needs the private client OmniRoute runs, and a partial OpenAI translation would still fail:
+
+| Provider | Why chat is still off |
+| --- | --- |
+| chatgpt-web | OmniRoute drives a Playwright page on `chatgpt.com/?temporary-chat=true`. There is no stable HTTP chat API. |
+| claude-web, gemini-web, grok-web, perplexity-web | The web session is challenged unless the request uses a browser TLS fingerprint (`wreq-js`) and that site's own request shape. |
+| deepseek-web | Completion is `POST /api/v0/chat/completion` plus a JavaScript proof of work and a short-lived chat session. |
+| t3-web and the other web-login entries | Each site has its own session, cookie, and often a websocket. They stay hidden rather than being sent to `/chat/completions`. |
+| cursor, cursor-api | Cursor's agent RPC is protobuf at `api2.cursor.sh`, about 1,800 lines of executor plus a hand-written protobuf codec. |
+| kiro, amazon-q | `generateAssistantResponse` returns AWS EventStream. Amazon Q uses the Kiro executor. |
+| antigravity, agy | Sign-in can start with the public Google client. The chat call is Cloud Code Assist (`cloudcode-pa.googleapis.com`), not OpenAI chat. The executor is about 2,000 lines and is not ported yet. |
+
+Web-login providers may violate those sites' terms. They stay unsupported until that client exists.
+
 ## Request path, headers, and sign-in
 
 WowRouter no longer sends every OpenAI-shaped provider to `base + /chat/completions` with only a bearer token.

@@ -37,7 +37,7 @@ func TestPKCEURL(t *testing.T) {
 	if err != nil || len(verifier) < 32 || challenge == "" || challenge == verifier {
 		t.Fatal(verifier, challenge, err)
 	}
-	raw, err := AuthURL("https://example.com/authorize", "client", "http://127.0.0.1:8787/api/oauth/callback", challenge, "state", "openid")
+	raw, err := AuthURL("https://example.com/authorize", "client", "http://127.0.0.1:8787/api/oauth/callback", challenge, "state", "openid", map[string]string{"prompt": "login"})
 	if err != nil || !strings.Contains(raw, "code_challenge_method=S256") || !strings.Contains(raw, "client_id=client") {
 		t.Fatal(raw, err)
 	}
