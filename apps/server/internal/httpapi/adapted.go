@@ -25,6 +25,8 @@ func (s *Server) dispatchChat(w http.ResponseWriter, r *http.Request, source, ke
 		return true
 	}
 	switch route.Protocol {
+	case catalog.ProtocolExecutor:
+		return s.finishExecutor(w, r, source, keyID, route, body, started, retry)
 	case catalog.ProtocolAnthropic, catalog.ProtocolGemini:
 		return s.proxyNativeChat(w, r, source, keyID, route, body, started, retry)
 	case catalog.ProtocolOllama, catalog.ProtocolCohere, catalog.ProtocolSearch, catalog.ProtocolEmbedding:

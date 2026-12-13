@@ -16,4 +16,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 The public OAuth client identifiers in `apps/server/internal/oauthpub` are the same masked installed-app client ids OmniRoute embeds for PKCE and device sign-in. They are public client identifiers, not per-user secrets.
 
-WowRouter does not bundle OmniRoute's native `wreq-js` transport, the `codex-chatgpt-web` vendor tree, or the GCF / LLMLingua / Omniglyph compression weights described in OmniRoute's own `THIRD_PARTY_NOTICES.md`.
+The Cursor Connect body, Kiro EventStream reader, Antigravity Cloud Code envelope, DeepSeekHashV1 proof (KECCAK-p with 23 rounds), and the Grok, Claude, DeepSeek, and T3 web request shapes in `apps/server/internal/provider/exec` follow OmniRoute's executors at the same commit. They are a Go port of those request and response layouts, not a copy of the TypeScript sources.
+
+Web-login calls use `github.com/refraction-networking/utls` (BSD-3-Clause) for a Chrome ClientHello. WowRouter does not bundle OmniRoute's native `wreq-js` transport, the `codex-chatgpt-web` vendor tree, or the GCF / LLMLingua / Omniglyph compression weights described in OmniRoute's own `THIRD_PARTY_NOTICES.md`.
+
+## uTLS
+
+`github.com/refraction-networking/utls` is BSD-3-Clause. Copyright (c) 2017, Google Inc. and contributors. The license is in the module's LICENSE file.

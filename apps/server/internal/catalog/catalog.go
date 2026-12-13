@@ -35,6 +35,7 @@ type Provider struct {
 
 const (
 	ProtocolOpenAIChat  = "openai_chat"
+	ProtocolExecutor    = "executor"
 	ProtocolAnthropic   = "anthropic_messages"
 	ProtocolGemini      = "gemini_generate"
 	ProtocolOllama      = "ollama_chat"
@@ -92,7 +93,7 @@ func ConnectKind(provider Provider) string {
 
 func SupportsChat(protocol string) bool {
 	switch protocol {
-	case ProtocolOpenAIChat, ProtocolAnthropic, ProtocolGemini, ProtocolOllama, ProtocolCohere,
+	case ProtocolOpenAIChat, ProtocolExecutor, ProtocolAnthropic, ProtocolGemini, ProtocolOllama, ProtocolCohere,
 		ProtocolGitLab, ProtocolBedrock, ProtocolSAP, ProtocolClova, ProtocolCloudAgent,
 		ProtocolComfy, ProtocolDuck, ProtocolOAuthDevice, ProtocolSession:
 		return true

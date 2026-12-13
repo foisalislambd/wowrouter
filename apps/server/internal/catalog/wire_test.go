@@ -26,8 +26,8 @@ func TestCodexUsesResponsesAndWebProvidersAreHidden(t *testing.T) {
 		t.Fatal("chatgpt-web should be unsupported")
 	}
 	cursor := For("cursor-api")
-	if !cursor.Unsupported {
-		t.Fatal("cursor-api should be unsupported")
+	if cursor.Format != FormatExecutor {
+		t.Fatal("cursor-api should use the agent executor")
 	}
 	by := map[string]Provider{}
 	for _, provider := range All() {
@@ -36,8 +36,8 @@ func TestCodexUsesResponsesAndWebProvidersAreHidden(t *testing.T) {
 	if by["chatgpt-web"].Protocol != ProtocolUnsupported {
 		t.Fatal(by["chatgpt-web"].Protocol)
 	}
-	if by["cursor-api"].Protocol != ProtocolUnsupported {
-		t.Fatal(by["cursor-api"].Protocol)
+	if by["cursor-api"].Protocol != ProtocolExecutor || by["kiro"].Protocol != ProtocolExecutor || by["grok-web"].Protocol != ProtocolExecutor {
+		t.Fatalf("cursor %s kiro %s grok %s", by["cursor-api"].Protocol, by["kiro"].Protocol, by["grok-web"].Protocol)
 	}
 	if by["arcee"].DefaultBaseURL != "https://api.arcee.ai/api/v1" {
 		t.Fatal(by["arcee"].DefaultBaseURL)

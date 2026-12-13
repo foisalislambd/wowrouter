@@ -213,9 +213,11 @@ export default function ProviderPage() {
     setNotice("");
     try {
       const result = await testProvider(slug, { baseUrl, accountId: accounts.find((account) => account.enabled)?.id });
-      const message = typeof result.upstreamModels === "number"
-        ? `Key works. The provider listed ${result.upstreamModels} models.`
-        : "The provider answered.";
+      const message = result.reply
+        ? `Key works. ${result.upstreamModels ?? 0} catalog models. Reply: ${result.reply}`
+        : typeof result.upstreamModels === "number"
+          ? `Key works. The provider listed ${result.upstreamModels} models.`
+          : "The provider answered.";
       setNotice(message);
       toast(message);
     } catch (err) {
@@ -544,11 +546,25 @@ export default function ProviderPage() {
         </section>
       )}
 
+      {provider?.protocol === "executor" && (
+        <section className="panel-card panel-card-body mt-6">
+          <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Connect this provider</h2>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-gray-600 dark:text-gray-300">
+            {executorSteps(provider.slug).map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+          <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
+            Save the credential, then use Test connection. Web-login calls use a Chrome TLS fingerprint. Driving a signed-in website from this router may violate that site's terms.
+          </p>
+        </section>
+      )}
+
       {provider?.protocol === "unsupported" && provider.category === "Web Cookie" && (
         <section className="panel-card panel-card-body mt-6">
           <h2 className="text-sm font-semibold text-gray-900 dark:text-white">No stable session API</h2>
           <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
-            This site expects a browser session, a captcha, or a private websocket. Driving a signed-in website from this router may violate that site's terms. The cookie or token you paste is stored on this computer. Chat stays off until the site's own browser client is built into WowRouter, because an OpenAI-shaped request to that host does not work.
+            {provider.summary || "This site expects a browser session, a captcha, or a private websocket. Driving a signed-in website from this router may violate that site's terms. Chat stays off because an OpenAI-shaped request to that host does not work."}
           </p>
         </section>
       )}
@@ -765,8 +781,62 @@ function canLoadModels(protocol: string | undefined) {
   return protocol === "openai_chat" || protocol === "anthropic" || protocol === "gemini" || protocol === "ollama_chat" || protocol === "cohere_chat";
 }
 
+function executorSteps(slug: string) {
+  switch (slug) {
+    case "cursor":
+    case "cursor-api":
+      return [
+        "In Cursor, copy the account access token.",
+        "If the value contains ::, paste only the part after it.",
+        "Save it as the API key. Chat calls api2.cursor.sh with Cursor's agent protobuf.",
+      ];
+    case "kiro":
+    case "amazon-q":
+      return [
+        "Paste the Kiro or Amazon Q access token.",
+        "A Builder ID account can be JSON: {\"access_token\":\"…\",\"profileArn\":\"…\"}.",
+        "Chat calls generateAssistantResponse and reads the EventStream reply.",
+      ];
+    case "antigravity":
+    case "agy":
+      return [
+        "Use Sign in with Google above, or paste a token JSON.",
+        "Include project_id when you already know the Cloud Code project.",
+        "Chat calls cloudcode-pa.googleapis.com streamGenerateContent.",
+      ];
+    case "grok-web":
+      return [
+        "Sign in at grok.com.",
+        "Copy the request Cookie header from a chat call.",
+        "Paste that cookie below. The call goes to grok.com's app-chat API.",
+      ];
+    case "deepseek-web":
+      return [
+        "Sign in at chat.deepseek.com.",
+        "Copy the bearer token from a chat request.",
+        "Paste the token. WowRouter solves the DeepSeekHashV1 proof before completion.",
+      ];
+    case "claude-web":
+      return [
+        "Sign in at claude.ai.",
+        "Copy the sessionKey cookie, or the whole Cookie header.",
+        "Paste it below. Chat uses the claude.ai organizations API.",
+      ];
+    case "t3-web":
+      return [
+        "Sign in at t3.chat.",
+        "Copy the Cookie header from a chat request.",
+        "Paste it below. Chat posts to t3.chat/api/chat.",
+      ];
+    default:
+      return ["Paste the access token or session cookie from the provider.", "Save, then use Test connection."];
+  }
+}
+
 function credentialLabel(provider: Provider | null) {
   if (provider?.protocol === "session_token") return "Access token";
+  if (provider?.protocol === "executor" && provider.category === "Web Cookie") return "Session cookie";
+  if (provider?.protocol === "executor") return "Access token";
   if (provider?.slug === "sap-ai-core") return "Service key JSON";
   if (provider?.slug === "bedrock") return "AWS access key";
   if (provider?.category === "Web Cookie") return "Session cookie";
@@ -777,6 +847,8 @@ function credentialPlaceholder(provider: Provider | null) {
   if (provider?.protocol === "session_token") return "Paste the bearer token";
   if (provider?.slug === "sap-ai-core") return '{"clientid":"…","clientsecret":"…","url":"…"}';
   if (provider?.slug === "bedrock") return "accessKeyId:secretAccessKey";
+  if (provider?.protocol === "executor" && provider.category === "Web Cookie") return "Paste the session cookie or bearer token";
+  if (provider?.protocol === "executor") return "Paste the access token";
   if (provider?.category === "Web Cookie") return "Paste the session cookie";
   return "sk-...";
 }

@@ -230,7 +230,7 @@ export function pollDeviceLogin(slug: string) {
 }
 
 export function testProvider(slug: string, body: { apiKey?: string; baseUrl?: string; accountId?: string }) {
-  return request<{ ok: boolean; upstreamModels?: number; status?: number }>(`/api/providers/${slug}/test`, {
+  return request<{ ok: boolean; upstreamModels?: number; status?: number; reply?: string }>(`/api/providers/${slug}/test`, {
     method: "POST",
     body: JSON.stringify(body),
   })

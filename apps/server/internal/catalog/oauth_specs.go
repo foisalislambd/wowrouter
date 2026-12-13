@@ -106,4 +106,24 @@ var oauthSpecs = map[string]OAuthSpec{
 		DeviceURL: "https://api.kilo.ai/api/device-auth/codes",
 		TokenURL:  "https://api.kilo.ai/api/device-auth/codes",
 	},
+	"grok-cli": {
+		Flow: "pkce", Scopes: "openid profile email offline_access grok-cli:access", ClientIDEnv: "XAI_OAUTH_CLIENT_ID", PublicID: "grok_id",
+		AuthorizeURL: "https://auth.x.ai/oauth2/authorize",
+		TokenURL:     "https://auth.x.ai/oauth2/token",
+	},
+	"openference": {
+		Flow: "pkce", Scopes: "openid profile email model:invoke offline_access", PublicID: "openference_id",
+		AuthorizeURL: "https://openference.com/app/oauth/authorize",
+		TokenURL:     "https://openference.com/oauth/token",
+	},
+	"renderhour": {
+		Flow: "pkce", PublicID: "renderhour_id",
+		AuthorizeURL: "https://renderhour.com/oauth/authorize",
+		TokenURL:     "https://renderhour.com/api/oauth/token",
+	},
+	"muse-code": {
+		Flow: "device", ClientIDEnv: "MUSE_CODE_OAUTH_CLIENT_ID", PublicID: "muse_id",
+		DeviceURL: "https://auth.meta.com/oidc/device/authorization/",
+		TokenURL:  "https://auth.meta.com/oidc/device/token/",
+	},
 }

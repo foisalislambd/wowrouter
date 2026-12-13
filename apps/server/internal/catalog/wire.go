@@ -19,6 +19,7 @@ type Wire struct {
 const (
 	FormatOpenAI    = "openai"
 	FormatResponses = "responses"
+	FormatExecutor  = "executor"
 )
 
 // ChatURL joins a base URL with a chat path once. A base that already ends
@@ -83,19 +84,9 @@ func specialWire(slug string) (Wire, bool) {
 				"originator":  "codex-cli",
 			},
 		}, true
-	case "cursor", "cursor-api":
-		return Wire{
-			Unsupported: true,
-			Reason: "Cursor's agent API is a private protobuf RPC at api2.cursor.sh, not OpenAI chat. " +
-				"WowRouter does not ship that client. An OpenAI-shaped call to this host fails, so the provider is hidden from chat. " +
-				"Paste the key only if a future executor is added. Sign-in client ids are not bundled.",
-		}, true
-	case "kiro", "amazon-q", "antigravity", "agy":
-		return Wire{
-			Unsupported: true,
-			Reason: "This subscription speaks a private IDE protocol. WowRouter does not reimplement it, and proxying it can violate the service terms. " +
-				"The entry stays in the catalog so it is not offered as a working OpenAI route.",
-		}, true
+	case "cursor", "cursor-api", "kiro", "amazon-q", "antigravity", "agy",
+		"grok-web", "deepseek-web", "claude-web", "t3-web":
+		return Wire{Format: FormatExecutor}, true
 	default:
 		return Wire{}, false
 	}
@@ -105,6 +96,10 @@ func specialWire(slug string) (Wire, bool) {
 func applyWire(providers []Provider) []Provider {
 	for i := range providers {
 		wire := For(providers[i].Slug)
+		if wire.Format == FormatExecutor {
+			providers[i].Protocol = ProtocolExecutor
+			continue
+		}
 		if !wire.Unsupported {
 			continue
 		}
@@ -130,15 +125,12 @@ const webTerms = "Unofficial web-login provider. WowRouter does not speak this s
 var unofficialWeb = map[string]string{
 	"adapta-web":           webTerms,
 	"blackbox-web":         webTerms,
-	"chatgpt-web":          webTerms,
+	"chatgpt-web":          "ChatGPT web chat is a Playwright browser session on chatgpt.com, not an HTTP API. WowRouter does not ship a browser, so this provider stays off. Driving the signed-in site can violate OpenAI's terms.",
 	"chatgpt-web-codex":    webTerms,
-	"claude-web":           webTerms,
 	"conol-web":            webTerms,
 	"copilot-m365-web":     webTerms,
-	"deepseek-web":         webTerms,
 	"doubao-web":           webTerms,
-	"gemini-web":           webTerms,
-	"grok-web":             webTerms,
+	"gemini-web":           "Gemini web chat uses Google's private batchexecute page protocol. There is no stable JSON chat call, so this provider stays off.",
 	"huggingchat":          webTerms,
 	"hyperagent":           webTerms,
 	"inner-ai":             webTerms,
@@ -147,8 +139,7 @@ var unofficialWeb = map[string]string{
 	"maxai":                webTerms,
 	"muse-spark-web":       webTerms,
 	"notion-web":           webTerms,
-	"perplexity-web":       webTerms,
-	"t3-web":               webTerms,
+	"perplexity-web":       "Perplexity's web session answers a normal HTTP client with a challenge. OmniRoute drives that page with a browser TLS session and a private payload. This provider stays off.",
 	"tencent-aistudio-web": webTerms,
 	"tinycms-web":          webTerms,
 	"uc":                   webTerms,
