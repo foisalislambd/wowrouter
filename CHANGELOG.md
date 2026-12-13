@@ -2,6 +2,15 @@
 
 Versions follow the `version` field in the root `package.json`. Releases are published from `main`.
 
+## 1.8.0
+
+The provider catalog now includes the model APIs from the public provider list that were not already in WowRouter. `docs/provider-list-audit.md` records every entry as already present, added, or skipped.
+
+- 181 OpenAI-compatible, Anthropic, embedding, and System One providers were added, with signup text and docs links in the provider picker. Native image, video, speech, and search APIs that this router cannot call stay out of the catalog.
+- Tencent Coding Plan (China) is its own provider at `https://api.lkeap.cloud.tencent.com/coding/v3`. The Token Plan stays on `/plan/v3`.
+- Gcore no longer ships a placeholder host. The provider page requires the deployment host from the Gcore console, and Test connection explains when that host is missing. The key is sent as `x-api-key`.
+- The Infinity embeddings stub now uses `http://localhost:7997/v1`. WAYSCloud also sends its key as `x-api-key`.
+
 ## 1.7.0
 
 Cursor, Kiro, Amazon Q, and Antigravity complete a chat with the same private calls OmniRoute uses. Grok web, DeepSeek web, Claude web, and T3 web do too, with a Chrome TLS fingerprint. The other web-login providers stay off, and `docs/omniroute-parity.md` says why for every OmniRoute provider.

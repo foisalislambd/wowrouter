@@ -25,6 +25,7 @@ func TestValidateBaseURL(t *testing.T) {
 		"http://example.com",
 		"auggie://evil.example",
 		"devin://acp/stdio/extra",
+		"https://model-<deployment>-<project>-<account>.ai.gcore.dev/v1",
 	}
 	for _, raw := range bad {
 		if err := validateBaseURL(raw); err == nil {

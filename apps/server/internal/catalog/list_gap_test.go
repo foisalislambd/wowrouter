@@ -45,6 +45,15 @@ func TestCatalogSlugsAreUniqueAndURLsAreAbsolute(t *testing.T) {
 	if For("wayscloud").Auth != "x-api-key" || For("gcore").Auth != "x-api-key" {
 		t.Fatal("wayscloud and gcore keys are x-api-key")
 	}
+	gcore, ok := BySlug("gcore")
+	if !ok || gcore.DefaultBaseURL != "" || !strings.Contains(gcore.Summary, "Gcore console") {
+		t.Fatalf("gcore should require a pasted host: %+v", gcore)
+	}
+	coding, ok := BySlug("tencent-coding-plan")
+	token, tokenOK := BySlug("tencent-token-plan")
+	if !ok || !tokenOK || coding.DefaultBaseURL != "https://api.lkeap.cloud.tencent.com/coding/v3" || coding.DefaultBaseURL == token.DefaultBaseURL {
+		t.Fatalf("coding plan %+v token %+v", coding, token)
+	}
 	if For("glama").Auth != "bearer" {
 		t.Fatal(For("glama").Auth)
 	}
@@ -53,7 +62,7 @@ func TestCatalogSlugsAreUniqueAndURLsAreAbsolute(t *testing.T) {
 // catalogBaseURL mirrors the router's base URL rule for catalog defaults.
 // Gcore's value is a per-deployment template the console fills in.
 func catalogBaseURL(slug, raw string) error {
-	if raw == "" || slug == "gcore" {
+	if raw == "" {
 		return nil
 	}
 	switch strings.TrimRight(raw, "/") {

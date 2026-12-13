@@ -231,6 +231,12 @@ func (s *Server) updateProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.BaseURL != nil {
+		if slug == "gcore" {
+			if msg := gcoreHostProblem(*body.BaseURL); msg != "" {
+				writeAPIError(w, http.StatusBadRequest, msg)
+				return
+			}
+		}
 		if err := validateBaseURL(*body.BaseURL); err != nil {
 			writeAPIError(w, http.StatusBadRequest, err.Error())
 			return
@@ -269,6 +275,16 @@ func (s *Server) testProvider(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if slug == "gcore" {
+		candidate := baseURL
+		if body.BaseURL != nil {
+			candidate = *body.BaseURL
+		}
+		if msg := gcoreHostProblem(candidate); msg != "" {
+			writeAPIError(w, http.StatusBadRequest, msg)
+			return
+		}
 	}
 	if body.BaseURL != nil && strings.TrimSpace(*body.BaseURL) != "" {
 		if err := validateBaseURL(*body.BaseURL); err != nil {
@@ -874,6 +890,9 @@ func validateBaseURL(raw string) error {
 	if err != nil || parsed.Host == "" || parsed.Scheme == "" || parsed.Hostname() == "" {
 		return errors.New("base URL must be an absolute URL")
 	}
+	if strings.ContainsAny(trimmed, "<>") {
+		return errors.New("base URL must be a real host, not a placeholder")
+	}
 	if parsed.Scheme == "https" {
 		return nil
 	}
@@ -882,4 +901,14 @@ func validateBaseURL(raw string) error {
 		return nil
 	}
 	return errors.New("base URL must use https, or http on localhost")
+}
+
+const gcoreHostMessage = "Copy the deployment host from the Gcore console and paste it in Deployment host. It looks like https://model-DEPLOYMENT-PROJECT-ACCOUNT.ai.gcore.dev/v1. WowRouter does not ship a default host."
+
+func gcoreHostProblem(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, "<>") {
+		return gcoreHostMessage
+	}
+	return ""
 }

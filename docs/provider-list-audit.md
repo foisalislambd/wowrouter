@@ -8,8 +8,8 @@ A missing entry is added only when its published base URL is a model API this ro
 ## Totals
 
 - List total: 737
-- Already present: 514
-- Added: 181
+- Already present: 513
+- Added: 182
 - Skipped: 42
 
 ## Already present
@@ -458,7 +458,6 @@ A missing entry is added only when its published base URL is a model API this ro
 | `tavily-search` | Tavily Search | `tavily-search` | slug |
 | `tencent` | Tencent Hunyuan | `tencent` | slug |
 | `tencent-aistudio-web` | Tencent AI Studio (Free) | `tencent-aistudio-web` | slug |
-| `tencent-coding-plan` | Tencent Coding Plan (China) | `tencent-token-plan` | host |
 | `tencent-token-plan` | Tencent Token Plan | `tencent-token-plan` | slug |
 | `tencent-tokenhub` | Tencent TokenHub | `tencent-tokenhub` | slug |
 | `tensorx` | TensorX | `tensorx` | slug |
@@ -684,6 +683,7 @@ A missing entry is added only when its published base URL is a model API this ro
 | `teamorouter` | TeamoRouter | OpenAIChat | `https://api.teamorouter.com/v1` | GET models 401, api-shaped, docs http 200 |
 | `teapot-router` | Teapot Router | OpenAIChat | `https://api.teapotrouter.com/v1` | GET models 401, api-shaped, docs http 200 |
 | `tei` | Text Embeddings Inference (TEI) | Embedding | `http://localhost:8080/v1` | local server, not probed |
+| `tencent-coding-plan` | Tencent Coding Plan (China) | OpenAIChat | `https://api.lkeap.cloud.tencent.com/coding/v3` | Distinct from the Token Plan on the same host. Chat is /coding/v3/chat/completions. |
 | `tencent-token-plan-intl` | Tencent Token Plan (International) | OpenAIChat | `https://tokenhub-intl.tencentcloudmaas.com/plan/v3` | GET models 401, api-shaped, docs http 200 |
 | `tenstorrent` | Tenstorrent | OpenAIChat | `https://console.tenstorrent.com/v1` | GET models 401, api-shaped, docs http 200 |
 | `tgi` | Text Generation Inference (TGI) | OpenAIChat | `http://localhost:8080/v1` | local server, not probed |
@@ -766,4 +766,5 @@ A missing entry is added only when its published base URL is a model API this ro
 ## Existing rows updated
 
 - `infinity` was an empty local stub with the same name as the Infinity embeddings server. Its base URL is now `http://localhost:7997/v1`, and embedding calls go to `/embeddings`. The list entry `infinity-emb` is that same server, so it was not added again.
-- `wayscloud` and `gcore` send the saved key as `x-api-key`, which is what their docs require. Gcore's base URL remains a per-deployment template; paste the host from the Gcore console.
+- `wayscloud` and `gcore` send the saved key as `x-api-key`. Gcore has no default host. The provider page asks for the deployment host from the Gcore console, and Test connection explains when that host is missing.
+- `tencent-coding-plan` is its own provider at `https://api.lkeap.cloud.tencent.com/coding/v3`. The Token Plan stays on `/plan/v3`.

@@ -68,7 +68,7 @@ export default function ProviderPage() {
       .then((nextProvider) => {
         if (cancel) return;
         setProvider(nextProvider);
-        setBaseUrl(nextProvider.baseUrl);
+        setBaseUrl(nextProvider.slug === "gcore" && nextProvider.baseUrl.includes("<") ? "" : nextProvider.baseUrl);
         setStrategy(nextProvider.accountStrategy || "fill-first");
         setEnabled(nextProvider.enabled);
         setHeaderText(nextProvider.customHeaders ? JSON.stringify(nextProvider.customHeaders, null, 2) : "");
@@ -211,6 +211,11 @@ export default function ProviderPage() {
     setBusy(true);
     setError("");
     setNotice("");
+    if (slug === "gcore" && (!baseUrl.trim() || baseUrl.includes("<"))) {
+      setBusy(false);
+      setError("Copy the deployment host from the Gcore console and paste it in Deployment host. It looks like https://model-DEPLOYMENT-PROJECT-ACCOUNT.ai.gcore.dev/v1. WowRouter does not ship a default host.");
+      return;
+    }
     try {
       const result = await testProvider(slug, { baseUrl, accountId: accounts.find((account) => account.enabled)?.id });
       const message = result.reply
@@ -431,10 +436,21 @@ export default function ProviderPage() {
       <section className="panel-card panel-card-body">
         <div className="grid gap-4 lg:grid-cols-2">
           <label className="block text-sm">
-            <span className="font-medium text-gray-700 dark:text-gray-200">Base URL</span>
+            <span className="font-medium text-gray-700 dark:text-gray-200">
+              {provider?.slug === "gcore" ? "Deployment host" : "Base URL"}
+              {provider?.slug === "gcore" ? " (required)" : ""}
+            </span>
+            {provider?.slug === "gcore" && (
+              <span className="mt-1 block text-xs leading-5 text-gray-500">
+                Copy the host from the Gcore console. It looks like https://model-DEPLOYMENT-PROJECT-ACCOUNT.ai.gcore.dev/v1. There is no default host.
+              </span>
+            )}
             <input
               value={baseUrl}
               onChange={(event) => setBaseUrl(event.target.value)}
+              required={provider?.slug === "gcore"}
+              placeholder={provider?.slug === "gcore" ? "https://model-….ai.gcore.dev/v1" : undefined}
+              aria-label={provider?.slug === "gcore" ? "Deployment host" : "Base URL"}
               className="mt-1.5 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 font-mono text-sm text-gray-900 outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
             />
           </label>

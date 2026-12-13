@@ -4,6 +4,8 @@ package catalog
 // list does not already name. Slugs already present in All() are skipped.
 func extraProviders() []Provider {
 	return []Provider{
+		openaiCompat("tencent-coding-plan", "Tencent Coding Plan (China)", "https://api.lkeap.cloud.tencent.com/coding/v3", "https://cloud.tencent.com/document/product/1772/128947", "Tencent Cloud coding plan for China. Paste an API key. This is not the Token Plan: chat uses https://api.lkeap.cloud.tencent.com/coding/v3/chat/completions and models are listed at /coding/v3/models.", "Frontier",
+			chat("tc-code-latest", "tc-code-latest", 0, 0, false)),
 		openaiCompat("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "https://ai.google.dev/gemini-api/docs/openai", "Google's OpenAI-compatible Gemini endpoint.", "Frontier",
 			chat("gemini-2.5-pro", "Gemini 2.5 Pro", 1.25, 10, true),
 			chat("gemini-2.5-flash", "Gemini 2.5 Flash", 0.15, 0.6, false)),

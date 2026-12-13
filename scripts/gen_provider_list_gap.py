@@ -242,6 +242,9 @@ def match_existing(provider: dict, catalog: dict[str, tuple[str, str]], slug_n: 
             other = name_n[folded_alias]
             if base_host and base_host == host_of(catalog[other][1]):
                 return "alias", other
+    # The China coding plan shares a host with the token plan and uses /coding/v3.
+    if provider["slug"] == "tencent-coding-plan":
+        return None
     if base_host and base_host not in LOCAL_HOSTS and base_host in host_n:
         return "host", host_n[base_host]
     return None
