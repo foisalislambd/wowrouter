@@ -28,6 +28,10 @@ export function readViewVersion(stdout) {
   try {
     const parsed = JSON.parse(text);
     if (typeof parsed === "string") return parsed;
+    if (Array.isArray(parsed)) {
+      const versions = parsed.filter((item) => typeof item === "string" && item.trim());
+      return versions.length === 1 ? versions[0] : versions.at(-1) || "";
+    }
     if (parsed && typeof parsed === "object" && typeof parsed.version === "string") return parsed.version;
   } catch {
     // npm also prints a bare version when --json is not applied.
@@ -42,6 +46,9 @@ export function classifyRegistryView(result, expectedVersion) {
   if ((result?.status ?? 1) === 0) {
     const seen = readViewVersion(stdout);
     if (seen === expectedVersion) return { state: "visible", seen };
+    // A pretty-printed JSON array starts with "[". That is npm still shaping
+    // the body, not a different published version. Keep waiting.
+    if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(seen)) return { state: "missing", seen, output };
     return { state: "mismatch", seen, output };
   }
   if (

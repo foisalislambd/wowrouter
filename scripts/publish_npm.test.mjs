@@ -14,6 +14,9 @@ test("readViewVersion reads npm --json output", () => {
   assert.equal(readViewVersion('"1.6.0"\n'), "1.6.0");
   assert.equal(readViewVersion('{"version":"1.6.0"}\n'), "1.6.0");
   assert.equal(readViewVersion("1.6.0\n"), "1.6.0");
+  assert.equal(readViewVersion('[\n  "1.7.0"\n]\n'), "1.7.0");
+  assert.equal(classifyRegistryView({ status: 0, stdout: '[\n  "1.7.0"\n]\n' }, "1.7.0").state, "visible");
+  assert.equal(classifyRegistryView({ status: 0, stdout: "[\n" }, "1.7.0").state, "missing");
   assert.equal(readViewVersion(""), "");
 });
 
