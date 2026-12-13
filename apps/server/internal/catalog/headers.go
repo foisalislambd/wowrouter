@@ -35,8 +35,8 @@ var staticHeaders = map[string]map[string]string{
 		"X-KILOCODE-FEATURE":    "wowrouter",
 	},
 	"qoder":    {"User-Agent": "Qoder-Cli"},
-	"routeway": {"User-Agent": "WowRouter/1.5.5"},
-	"navy":     {"User-Agent": "WowRouter/1.5.5"},
+	"routeway": {"User-Agent": "WowRouter/1.6.0"},
+	"navy":     {"User-Agent": "WowRouter/1.6.0"},
 	"meldport": {"X-Meldport-Funding": "promo"},
 	"codebuddy-cn": {
 		"X-Product":           "SaaS",
@@ -54,7 +54,7 @@ var staticHeaders = map[string]map[string]string{
 		"x-codebuddy-request": "1",
 	},
 	"gitlawb-gmi": {
-		"User-Agent":   "WowRouter/1.5.5",
+		"User-Agent":   "WowRouter/1.6.0",
 		"X-Title":      "WowRouter",
 		"HTTP-Referer": "https://github.com/foisalislambd/wowrouter",
 	},
