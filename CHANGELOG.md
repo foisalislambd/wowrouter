@@ -2,7 +2,23 @@
 
 Versions follow the `version` field in the root `package.json`. Releases are published from `main`.
 
-## Unreleased
+## 1.6.0
+
+Chat calls follow each provider's path, headers, and auth. A base URL that already ends in the chat path is not given `/chat/completions` a second time.
+
+- Codex uses the Responses API at `https://chatgpt.com/backend-api/codex/responses`, with `chatgpt-account-id` when the saved token includes an account id.
+- GitHub Copilot exchanges a `gho_`, `ghu_`, or `github_pat_` token and sends the Copilot CLI editor headers. Device sign-in uses GitHub's published client id unless `GITHUB_OAUTH_CLIENT_ID` is set.
+- Claude Code OAuth tokens send `anthropic-beta: claude-code-20250219,oauth-2025-04-20`, including on native Anthropic passthrough.
+- Shared providers send their required headers. A provider page can save a JSON header map, and a name there replaces the built-in value.
+- Moved bases: Arcee `https://api.arcee.ai/api/v1`, FreeTheAi `https://api.freetheai.org/v1`, Gitlawb `https://api.twigpine.com/v1`. SiliconFlow defaults to `https://api.siliconflow.com/v1`. SiliconFlow China stays at `https://api.siliconflow.cn/v1`.
+- 116 OpenAI-compatible providers were added. Device and browser sign-in exists for GitHub Copilot, GitHub Enterprise Copilot, Codex, xAI, Kimi Code, and Kilo Code. xAI OAuth and Kimi Code are callable APIs. Other sign-in buttons need `CODEX_OAUTH_CLIENT_ID`, `XAI_OAUTH_CLIENT_ID`, `KIMI_CODING_OAUTH_CLIENT_ID`, `KILOCODE_OAUTH_CLIENT_ID`, or `GHE_COPILOT_OAUTH_CLIENT_ID`. A pasted access token works without those variables.
+- A provider circuit opens for 30 seconds after five transport or 5xx failures. Three 404, 408, 429, or 5xx responses lock that model for two minutes. New combo strategies: power of two, random, strict random, cost-optimized, reset-aware, expiry-first, context, context relay, cache, last known good, and latency.
+- New routes: `POST /v1/embeddings`, `POST /v1/audio/transcriptions`, `POST /v1/audio/speech`, and `POST /v1/rerank`.
+- Headroom keeps code fences, the opening and closing sentences, and the most specific remaining sentences. The CLI can call health, models, providers, chat, embeddings, strategies, and a local compression preview.
+- Web-login providers stay unsupported. Driving a signed-in website from this router may violate that site's terms. Cursor, Kiro, Antigravity, and Amazon Q stay unsupported because they use private IDE protocols.
+- Still deferred: fusion, pipeline, and jev routing; OmniRoute's dashboard-sized MCP tool list and 91-command CLI; LLMLingua, Omniglyph, and the GCF codec; a live-confirmed Kilo Code device poll. Copilot and Codex client versions are pinned (`copilot/1.0.91`, Codex `0.165.0`).
+
+## 1.5.5
 
 - Page titles no longer have a subtitle under them. Header actions stay.
 - The panel uses one header, empty states, confirms, and toasts. Overview shows today's requests, cost, and provider health. Related pages are tabs: quota on routing, translator on endpoints, limits on keys, audit on activity, chaos and the console on health, and memory with cache and compression. The page list is in `docs/panel-pages.md`.

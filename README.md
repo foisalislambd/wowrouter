@@ -11,6 +11,8 @@ The router listens only on this machine, at `http://127.0.0.1:8787`. Nothing in 
 
 The panel is where you add provider keys, turn models on, and create the router key your tools will use. The API is what Cursor calls.
 
+Chat calls follow each provider's path and headers. Codex uses the Responses API. GitHub Copilot exchanges a token and sends editor headers. Providers that only work through a signed-in website are hidden, because calling those sites from a router can violate their terms. Details are in [docs/omniroute-parity.md](docs/omniroute-parity.md).
+
 Longer guides for install, the panel, Cursor, the desktop app, the API, and development are in [docs](docs/README.md).
 
 ## Install

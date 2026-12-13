@@ -152,7 +152,7 @@ func (s *Store) comboOrder(id, strategy string, routes []Route, weights []int) (
 			return nil, err
 		}
 		roll = int(picked.Int64())
-	case routeplan.StrategyCost:
+	case routeplan.StrategyCost, routeplan.StrategyCostOptimized:
 		costs = make([]float64, n)
 		for i, route := range routes {
 			costs[i] = routeplan.BlendedPrice(route.Model.InputUSDPerMillion, route.Model.OutputUSDPerMillion)
@@ -171,6 +171,7 @@ func (s *Store) comboOrder(id, strategy string, routes []Route, weights []int) (
 			counts[i] = usage[modelID]
 		}
 	case routeplan.StrategyFillFirst, routeplan.StrategyHeadroom, routeplan.StrategyResetWindow,
+		routeplan.StrategyResetAware, routeplan.StrategyExpiryFirst,
 		routeplan.StrategyQuotaWeighted, routeplan.StrategyQuotaShare:
 		ids := make([]string, n)
 		for i, route := range routes {
@@ -181,8 +182,39 @@ func (s *Store) comboOrder(id, strategy string, routes []Route, weights []int) (
 			return nil, err
 		}
 		return routeplan.OrderWindows(strategy, n, windows, time.Now())
+	case routeplan.StrategyP2C, routeplan.StrategyRandom, routeplan.StrategyStrictRandom,
+		routeplan.StrategyContext, routeplan.StrategyContextRelay, routeplan.StrategyCache,
+		routeplan.StrategyLKGP, routeplan.StrategyLatency:
+		return s.choiceOrder(strategy, routes, roll)
 	}
 	return routeplan.Order(strategy, n, weights, costs, counts, cursor, roll)
+}
+
+func (s *Store) choiceOrder(strategy string, routes []Route, roll int) ([]int, error) {
+	stats, err := s.modelStats()
+	if err != nil {
+		return nil, err
+	}
+	items := make([]routeplan.Choice, len(routes))
+	for i, route := range routes {
+		stat := stats[route.Model.ID]
+		items[i] = routeplan.Choice{
+			Used:    stat.requests,
+			Errors:  stat.errors,
+			Latency: stat.latency,
+			Context: route.Model.ContextWindow,
+		}
+	}
+	if strategy == routeplan.StrategyRandom || strategy == routeplan.StrategyStrictRandom || strategy == routeplan.StrategyP2C {
+		if roll == 0 {
+			picked, err := rand.Int(rand.Reader, big.NewInt(1<<30))
+			if err != nil {
+				return nil, err
+			}
+			roll = int(picked.Int64())
+		}
+	}
+	return routeplan.OrderChoices(strategy, items, roll)
 }
 
 // RankedChatModels returns ready chat models ordered for a profile.

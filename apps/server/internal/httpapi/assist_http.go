@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"airoute/server/internal/assist"
+	"airoute/server/internal/oauthflow"
 	"airoute/server/internal/quota"
 	"airoute/server/internal/store"
 )
@@ -30,6 +31,34 @@ func (s *Server) decorateChat(r *http.Request, body []byte) []byte {
 		}
 	}
 	return body
+}
+
+func (s *Server) decorateAnthropic(r *http.Request, body []byte) []byte {
+	if s.Store == nil {
+		return body
+	}
+	features, err := s.Store.Features()
+	if err != nil {
+		return body
+	}
+	if features.Compression != "" && features.Compression != "off" {
+		body = assist.Apply(body, features.Compression)
+	}
+	if features.Memory && !headerOn(r, "X-WowRouter-No-Memory") {
+		note, err := s.Store.MemoryText()
+		if err == nil && note != "" {
+			body = assist.PrependAnthropicSystem(body, "Remembered notes:\n"+note)
+		}
+	}
+	return body
+}
+
+func claudeOAuth(secret string) bool {
+	token := oauthflow.Decode(secret)
+	if token.RefreshToken != "" {
+		return true
+	}
+	return strings.Contains(token.AccessToken, "sk-ant-oat")
 }
 
 func (s *Server) cacheLookup(r *http.Request, asked string, body []byte) []byte {
@@ -76,6 +105,7 @@ func headerOn(r *http.Request, name string) bool {
 }
 
 func (s *Server) noteQuota(route store.Route, status int, header http.Header) {
+	s.observe(route, status, false)
 	if s.Store == nil || route.Model.ID == "" {
 		return
 	}

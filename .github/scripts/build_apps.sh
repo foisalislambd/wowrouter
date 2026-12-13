@@ -55,3 +55,11 @@ Install the same version from npm with \`npm install -g wowrouter\`, then run \`
 
 Docker: \`docker run -d --name wowrouter -p 127.0.0.1:8787:8787 -v wowrouter:/data foisalislambd/wowrouter:latest\`. The same image is \`foisalislambd/airoute\`, \`ghcr.io/foisalislambd/wowrouter\`, and \`ghcr.io/foisalislambd/airoute\`. The panel is at http://127.0.0.1:8787.
 EOF
+
+if [[ -f CHANGELOG.md ]]; then
+  awk -v ver="${version}" '
+    $0 == "## " ver { capture = 1; print; next }
+    capture && /^## / { exit }
+    capture { print }
+  ' CHANGELOG.md >> "${stage}/notes.md"
+fi

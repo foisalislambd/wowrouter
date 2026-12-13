@@ -40,6 +40,8 @@ func extraProviders() []Provider {
 		localCompat("gaianet", "GaiaNet", "http://127.0.0.1:9068/v1", "https://docs.gaianet.ai/", "A local GaiaNet node. No key is required."),
 		localCompat("text-generation-webui", "text-generation-webui", "http://127.0.0.1:5000/v1", "https://github.com/oobabooga/text-generation-webui", "oobabooga's local OpenAI extension. No key is required."),
 		localCompat("koboldcpp", "koboldcpp", "http://127.0.0.1:5001/v1", "https://github.com/LostRuins/koboldcpp", "koboldcpp's local server. No key is required."),
+		openaiCompat("siliconflow-cn", "SiliconFlow China", "https://api.siliconflow.cn/v1", "https://siliconflow.cn", "SiliconFlow's China host. The SiliconFlow provider uses the global host.", "IaaS",
+			chat("deepseek-ai/DeepSeek-V3", "DeepSeek V3", 0.27, 1.1, false)),
 	}
 }
 

@@ -15,6 +15,17 @@ const strategies = [
   { id: "reset-window", label: "Reset window", detail: "Prefer the model whose limit resets sooner." },
   { id: "quota-weighted", label: "Quota weighted", detail: "Start more often on models that have more requests left." },
   { id: "quota-share", label: "Quota share", detail: "Spread calls across models. A model that already used its local share waits behind the others." },
+  { id: "p2c", label: "Power of two", detail: "Look at two models and start with the one that has been faster, or less used when latency is unknown." },
+  { id: "random", label: "Random", detail: "Start at a random model, then continue down the list." },
+  { id: "strict-random", label: "Strict random", detail: "Shuffle the list for this call." },
+  { id: "cost-optimized", label: "Cost optimized", detail: "Try the lowest catalog price first." },
+  { id: "reset-aware", label: "Reset aware", detail: "Prefer the model whose limit resets sooner." },
+  { id: "expiry-first", label: "Expiry first", detail: "Prefer the model whose cooldown or reset is soonest." },
+  { id: "context-optimized", label: "Context", detail: "Prefer the longest context window." },
+  { id: "context-relay", label: "Context relay", detail: "Keep the saved order. A failed step receives the same request as the step before it." },
+  { id: "cache-optimized", label: "Cache", detail: "Prefer models that have been answering quickly, which keeps a stable prefix warm." },
+  { id: "lkgp", label: "Last known good", detail: "Prefer models with fewer recent errors." },
+  { id: "latency", label: "Latency", detail: "Prefer the lowest recent latency. Models with no samples wait." },
 ];
 
 const autos = [

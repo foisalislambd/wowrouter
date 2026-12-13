@@ -32,7 +32,7 @@ func applySupport(providers []Provider) []Provider {
 			providers[i].Models = note.Models
 		}
 	}
-	return providers
+	return applyWire(providers)
 }
 
 // MigrateBase returns the base URL that should replace a known stale default.
@@ -142,7 +142,49 @@ func supportNotes() map[string]supportNote {
 		"copilot-web": {
 			Protocol: ProtocolSession,
 			BaseURL:  "https://copilot.microsoft.com/c/api",
-			Summary:  "Unofficial and experimental. Paste only the access token from a signed-in copilot.microsoft.com request. Do not paste the whole Cookie header. Microsoft can change this without notice.",
+			Summary:  "Unofficial and experimental. Paste only the access token from a signed-in copilot.microsoft.com request. Do not paste the whole Cookie header. Microsoft can change this without notice. A website session used outside that site may violate its terms.",
+		},
+		"arcee": {
+			Protocol:  ProtocolOpenAIChat,
+			BaseURL:   "https://api.arcee.ai/api/v1",
+			StaleBase: "https://conductor.arcee.ai/v1",
+			Summary:   "Arcee chat. conductor.arcee.ai no longer resolves. Requests use https://api.arcee.ai/api/v1, which answers with an auth error until a key is saved.",
+		},
+		"freetheai": {
+			Protocol:  ProtocolOpenAIChat,
+			BaseURL:   "https://api.freetheai.org/v1",
+			StaleBase: "https://api.freetheai.xyz/v1",
+			Summary:   "FreeTheAi moved from .xyz (HTTP 530) to https://api.freetheai.org/v1. Paste an API key.",
+		},
+		"gitlawb": {
+			Protocol:  ProtocolOpenAIChat,
+			BaseURL:   "https://api.twigpine.com/v1",
+			StaleBase: "https://opengateway.gitlawb.com/v1/xiaomi-mimo",
+			Summary:   "Gitlawb Opengateway now answers at https://api.twigpine.com/v1. The old path returns 404. Paste an API key.",
+		},
+		"siliconflow": {
+			Protocol:  ProtocolOpenAIChat,
+			BaseURL:   "https://api.siliconflow.com/v1",
+			StaleBase: "https://api.siliconflow.cn/v1",
+			Summary:   "SiliconFlow global host https://api.siliconflow.com/v1. The China host remains available as SiliconFlow China. Both hosts reject a missing key with the same error.",
+		},
+		"xai-oauth": {
+			Protocol:    ProtocolOpenAIChat,
+			BaseURL:     "https://api.x.ai/v1",
+			KeyOptional: true,
+			Summary:     "xAI OAuth for api.x.ai. Start sign-in after setting XAI_OAUTH_CLIENT_ID, or paste an access token. WowRouter does not ship xAI's client id.",
+		},
+		"kimi-coding": {
+			Protocol:    ProtocolAnthropic,
+			BaseURL:     "https://api.kimi.com/coding/v1",
+			KeyOptional: true,
+			Summary:     "Kimi Code uses the Anthropic messages API at https://api.kimi.com/coding/v1. Device sign-in needs KIMI_CODING_OAUTH_CLIENT_ID, or paste a token. WowRouter does not ship Kimi's client id.",
+			Models:      []Model{chat("kimi-for-coding", "Kimi for coding")},
+		},
+		"github-copilot": {
+			Protocol:    ProtocolOpenAIChat,
+			KeyOptional: true,
+			Summary:     "GitHub Copilot. Device sign-in uses GitHub's published Copilot client id unless GITHUB_OAUTH_CLIENT_ID is set. Chat calls exchange that GitHub token at copilot_internal/v2/token and send the editor headers Copilot expects.",
 		},
 	}
 }

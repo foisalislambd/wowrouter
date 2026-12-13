@@ -39,7 +39,13 @@ If the playground replies, Cursor can use the same model. The [Cursor guide](use
 
 Many OpenAI-compatible providers start with an empty list. **Load models** asks that provider for its current list and saves it. Providers with a fixed catalog, including the device-login and session-token ones, do not show that button.
 
-GitHub Enterprise Copilot uses **Sign in with GitHub**. Save the enterprise base URL, enter the OAuth app client id you created, and finish the device code in the browser. Copilot Web asks you to paste only the bearer token from a signed-in request. The page labels that flow unofficial.
+GitHub Enterprise Copilot uses **Sign in with GitHub**. Save the enterprise base URL, enter the OAuth app client id you created, and finish the device code in the browser. GitHub Copilot can use the published device client, or `GITHUB_OAUTH_CLIENT_ID`. Codex, xAI, and Kimi Code sign-in need the client id named on that page. WowRouter does not ship those client ids. A pasted token still works.
+
+**Custom headers** on a provider is a JSON object. Those names are added to that provider's requests. A name you set replaces the built-in header of the same name.
+
+Providers whose only API is a signed-in website are hidden from chat. Calling that site from this router can violate the site's terms. The provider page says so.
+
+Copilot Web asks you to paste only the bearer token from a signed-in request. The page labels that flow unofficial.
 
 Loading replaces the list already stored for that provider. Use it when the page is empty. If the provider already shows the models you want, you can leave the list as it is.
 

@@ -24,6 +24,15 @@ test("stop and status are commands", () => {
   assert.equal(parseArgs(["status", "--addr", "127.0.0.1:8791"]).addr, "127.0.0.1:8791");
 });
 
+test("client commands are recognized", () => {
+  const opts = parseArgs(["chat", "--key", "sk-test", "--model", "auto", "--message", "hi"]);
+  assert.equal(opts.command, "chat");
+  assert.equal(opts.key, "sk-test");
+  assert.equal(opts.model, "auto");
+  assert.equal(opts.message, "hi");
+  assert.equal(parseArgs(["strategies"]).command, "strategies");
+});
+
 test("unknown arguments fail", () => {
   assert.throws(() => parseArgs(["--cloud"]), /Unknown argument/);
   assert.throws(() => parseArgs(["publish"]), /Unknown command/);

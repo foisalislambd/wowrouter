@@ -391,13 +391,13 @@ WHERE provider_slug = ? AND enabled = 1 AND api_key_cipher != ''`, slug).Scan(&n
 	return n > 0, err
 }
 
-func (s *Store) writeProviderSettings(slug, baseURL string, enabled bool, strategy string) error {
+func (s *Store) writeProviderSettings(slug, baseURL string, enabled bool, strategy, headersJSON string) error {
 	if err := s.mirrorPrimaryAccount(slug); err != nil {
 		return err
 	}
 	_, err := s.db.Exec(`
-UPDATE providers SET base_url = ?, enabled = ?, account_strategy = ?, updated_at = ? WHERE slug = ?`,
-		baseURL, boolInt(enabled), strategy, time.Now().UTC().Format(time.RFC3339), slug)
+UPDATE providers SET base_url = ?, enabled = ?, account_strategy = ?, custom_headers = ?, updated_at = ? WHERE slug = ?`,
+		baseURL, boolInt(enabled), strategy, headersJSON, time.Now().UTC().Format(time.RFC3339), slug)
 	return err
 }
 

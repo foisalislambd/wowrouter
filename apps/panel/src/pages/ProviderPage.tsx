@@ -13,6 +13,7 @@ import {
   loadProviderModels,
   pollDeviceLogin,
   setModelActive,
+  startBrowserLogin,
   startDeviceLogin,
   testProvider,
   providerHealth,
@@ -53,6 +54,7 @@ export default function ProviderPage() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [clientId, setClientId] = useState("");
+  const [headerText, setHeaderText] = useState("");
   const [device, setDevice] = useState<{ userCode: string; verificationUri: string } | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const generation = useRef(0);
@@ -66,6 +68,7 @@ export default function ProviderPage() {
         setBaseUrl(nextProvider.baseUrl);
         setStrategy(nextProvider.accountStrategy || "fill-first");
         setEnabled(nextProvider.enabled);
+        setHeaderText(nextProvider.customHeaders ? JSON.stringify(nextProvider.customHeaders, null, 2) : "");
         providerHealth(slug).then(setHealth).catch(() => setHealth(null));
       })
       .catch((err: Error) => {
@@ -181,7 +184,16 @@ export default function ProviderPage() {
     setError("");
     setNotice("");
     try {
-      const next = await updateProvider(slug, { baseUrl, enabled, accountStrategy: strategy });
+      let customHeaders: Record<string, string> | undefined;
+      const trimmedHeaders = headerText.trim();
+      if (trimmedHeaders) {
+        const parsed = JSON.parse(trimmedHeaders) as Record<string, string>;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Custom headers must be a JSON object");
+        customHeaders = parsed;
+      } else {
+        customHeaders = {};
+      }
+      const next = await updateProvider(slug, { baseUrl, enabled, accountStrategy: strategy, customHeaders });
       setProvider(next);
       setNotice("Saved.");
       toast("Provider saved");
@@ -232,6 +244,12 @@ export default function ProviderPage() {
     setError("");
     setNotice("");
     try {
+      if (provider?.oauthFlow === "pkce") {
+        const started = await startBrowserLogin(slug, clientId.trim());
+        window.open(started.url, "_blank", "noopener,noreferrer");
+        setNotice("Finish sign-in in the new tab. WowRouter saves the token when the provider redirects back.");
+        return;
+      }
       const started = await startDeviceLogin(slug, clientId.trim());
       setDevice({ userCode: started.userCode, verificationUri: started.verificationUri });
       setNotice("Open the verification page, enter the code, then choose I've signed in.");
@@ -423,13 +441,28 @@ export default function ProviderPage() {
             </button>
           )}
         </div>
+        <label className="mt-4 block text-sm">
+          <span className="font-medium text-gray-700 dark:text-gray-200">Custom headers</span>
+          <textarea
+            value={headerText}
+            onChange={(event) => setHeaderText(event.target.value)}
+            rows={4}
+            placeholder={'{\n  "X-Title": "WowRouter"\n}'}
+            className="mt-1.5 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-mono text-sm text-gray-900 outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
+          />
+          <span className="mt-1 block text-xs text-gray-500">JSON object. These are added to this provider's requests. Built-in headers stay, and a name here replaces that built-in value.</span>
+        </label>
       </section>
 
-      {provider?.protocol === "oauth_device" && (
+      {(provider?.protocol === "oauth_device" || provider?.oauthFlow === "device" || provider?.oauthFlow === "pkce") && (
         <section className="panel-card panel-card-body mt-6">
-          <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Sign in with GitHub</h2>
+          <h2 className="text-sm font-semibold text-gray-900 dark:text-white">{provider?.slug === "github-copilot" || provider?.slug === "ghe-copilot" ? "Sign in with GitHub" : "Sign in"}</h2>
           <p className="mt-2 max-w-3xl text-sm text-gray-600 dark:text-gray-300">
-            Save the enterprise base URL first. Enter the OAuth app client id you created for this machine, then start device sign-in. WowRouter does not ship a shared client id.
+            {provider?.slug === "github-copilot"
+              ? "Leave the client id empty to use GitHub's published Copilot client. Enter one, or set GITHUB_OAUTH_CLIENT_ID, only when you want a different app."
+              : provider?.oauthFlow === "pkce"
+                ? "This provider needs its own OAuth client id in the field, or the environment variable named on the provider. WowRouter does not ship that client id. After you open sign-in, the provider redirects back to this computer."
+                : "Save the enterprise base URL first. Enter the OAuth app client id you created for this machine, then start device sign-in. WowRouter does not ship a shared client id."}
           </p>
           <div className="mt-4 flex flex-wrap items-end gap-3">
             <label className="block min-w-64 flex-1 text-sm">
@@ -443,7 +476,7 @@ export default function ProviderPage() {
               />
             </label>
             <button type="button" onClick={signIn} disabled={busy} className="h-10 rounded-lg bg-brand-500 px-3 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60">
-              Sign in with GitHub
+              {provider?.oauthFlow === "pkce" ? "Open sign-in" : "Start device sign-in"}
             </button>
           </div>
           {device && (
@@ -480,7 +513,7 @@ export default function ProviderPage() {
         <section className="panel-card panel-card-body mt-6">
           <h2 className="text-sm font-semibold text-gray-900 dark:text-white">No stable session API</h2>
           <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
-            This site expects a browser session, a captcha, or a private websocket. A pasted cookie does not make chat reliable, so WowRouter leaves it unsupported.
+            This site expects a browser session, a captcha, or a private websocket. A pasted cookie does not make chat reliable, so WowRouter leaves it unsupported. Driving a signed-in website from this router may violate that site's terms.
           </p>
         </section>
       )}
