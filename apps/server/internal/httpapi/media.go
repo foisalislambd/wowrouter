@@ -11,6 +11,7 @@ import (
 
 	"airoute/server/internal/catalog"
 	"airoute/server/internal/provider/adapt"
+	"airoute/server/internal/provider/exec"
 	"airoute/server/internal/provider/openai"
 	"airoute/server/internal/sse"
 	"airoute/server/internal/store"
@@ -109,7 +110,7 @@ func (s *Server) proxyMedia(w http.ResponseWriter, r *http.Request, source, keyI
 			message = upstreamErrorMessage(payload)
 		}
 		if message != "" && !last {
-			_ = s.Store.AddLog(store.LogInput{
+			_ = s.addRouteLog(r, store.LogInput{
 				Source: source, RouterKeyID: keyID, ModelID: part.Model.ID,
 				StatusCode: status, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: message, Request: string(request),
 			})
@@ -119,7 +120,7 @@ func (s *Server) proxyMedia(w http.ResponseWriter, r *http.Request, source, keyI
 		if message != "" {
 			if err != nil {
 				if source == "playground" {
-					_ = s.Store.AddLog(store.LogInput{
+					_ = s.addRouteLog(r, store.LogInput{
 						Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
 						StatusCode: status, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: message, Request: string(request),
 					})
@@ -129,7 +130,7 @@ func (s *Server) proxyMedia(w http.ResponseWriter, r *http.Request, source, keyI
 				s.failChat(w, source, keyID, route.Model.ID, http.StatusBadGateway, "server_error", "upstream_error", err.Error(), started)
 				return
 			}
-			_ = s.Store.AddLog(store.LogInput{
+			_ = s.addRouteLog(r, store.LogInput{
 				Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
 				StatusCode: status, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: message, Request: string(request),
 			})
@@ -145,7 +146,7 @@ func (s *Server) proxyMedia(w http.ResponseWriter, r *http.Request, source, keyI
 		break
 	}
 	s.noteAccount(route)
-	_ = s.Store.AddLog(store.LogInput{
+	_ = s.addRouteLog(r, store.LogInput{
 		Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
 		StatusCode: status, LatencyMS: int(time.Since(started).Milliseconds()), Request: string(request),
 	})
@@ -166,6 +167,30 @@ func (s *Server) proxyMedia(w http.ResponseWriter, r *http.Request, source, keyI
 }
 
 func (s *Server) callMedia(r *http.Request, route store.Route, prompt, size, image string, n int) (int, []byte, json.RawMessage, error) {
+	// RenderHour and Adobe Firefly speak private async job APIs, not
+	// OpenAI images; their executor builds the OpenAI-shaped result.
+	if route.Model.ProviderSlug == "renderhour" || route.Model.ProviderSlug == "adobe-firefly" {
+		kind := "image"
+		if route.Model.Kind == catalog.KindVideo {
+			kind = "video"
+		}
+		result, err := exec.GenerateMedia(r.Context(), route.Model.ProviderSlug,
+			route.Model.UpstreamID, route.APIKey, prompt, size, image, n, kind)
+		request, _ := json.Marshal(map[string]any{
+			"model": route.Model.UpstreamID, "prompt": prompt, "size": size, "n": n,
+		})
+		if err != nil {
+			status := result.Status
+			if status < 400 {
+				status = http.StatusBadGateway
+			}
+			payload, _ := json.Marshal(map[string]any{
+				"error": map[string]string{"message": err.Error(), "type": "upstream_error"},
+			})
+			return status, payload, request, nil
+		}
+		return result.Status, result.Payload, request, nil
+	}
 	switch route.Protocol {
 	case catalog.ProtocolAudio:
 		return s.callAudio(r, route, prompt)
@@ -261,14 +286,14 @@ func (s *Server) proxyNativeChat(w http.ResponseWriter, r *http.Request, source,
 	resp, err := s.OpenAI.Send(r.Context(), http.MethodPost, endpoint, upstream, header)
 	if err != nil {
 		if retry {
-			_ = s.Store.AddLog(store.LogInput{
+			_ = s.addRouteLog(r, store.LogInput{
 				Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
 				StatusCode: http.StatusBadGateway, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: err.Error(), Request: string(request),
 			})
 			return false
 		}
 		if source == "playground" {
-			_ = s.Store.AddLog(store.LogInput{
+			_ = s.addRouteLog(r, store.LogInput{
 				Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
 				StatusCode: http.StatusBadGateway, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: err.Error(), Request: string(request),
 			})
@@ -283,6 +308,7 @@ func (s *Server) proxyNativeChat(w http.ResponseWriter, r *http.Request, source,
 	payload, err := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
 	if err != nil {
 		if retry {
+			_ = s.addRouteLog(r, store.LogInput{Source: source, RouterKeyID: keyID, ModelID: route.Model.ID, StatusCode: http.StatusBadGateway, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: err.Error(), Request: string(request)})
 			return false
 		}
 		s.failChat(w, source, keyID, route.Model.ID, http.StatusBadGateway, "server_error", "upstream_error", err.Error(), started)
@@ -290,7 +316,7 @@ func (s *Server) proxyNativeChat(w http.ResponseWriter, r *http.Request, source,
 	}
 	if resp.StatusCode >= 400 {
 		message := upstreamErrorMessage(payload)
-		_ = s.Store.AddLog(store.LogInput{
+		_ = s.addRouteLog(r, store.LogInput{
 			Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
 			StatusCode: resp.StatusCode, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: message, Request: string(request),
 		})

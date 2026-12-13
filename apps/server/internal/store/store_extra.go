@@ -69,7 +69,7 @@ ORDER BY COUNT(*) DESC, l.model_id`)
 }
 
 func (s *Store) ListFallbacks() ([]Fallback, error) {
-	rows, err := s.db.Query(`SELECT id, name, strategy, created_at FROM fallbacks ORDER BY name`)
+	rows, err := s.db.Query(`SELECT id, name, strategy, COALESCE(config_json, ''), created_at FROM fallbacks ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -77,12 +77,14 @@ func (s *Store) ListFallbacks() ([]Fallback, error) {
 	var out []Fallback
 	for rows.Next() {
 		var item Fallback
-		if err := rows.Scan(&item.ID, &item.Name, &item.Strategy, &item.CreatedAt); err != nil {
+		var configJSON string
+		if err := rows.Scan(&item.ID, &item.Name, &item.Strategy, &configJSON, &item.CreatedAt); err != nil {
 			return nil, err
 		}
 		if item.Strategy == "" {
 			item.Strategy = "priority"
 		}
+		item.Config = decodeComboConfig(configJSON)
 		item.ModelID = "fallback/" + item.ID
 		out = append(out, item)
 	}
@@ -105,9 +107,22 @@ func (s *Store) SaveFallback(name string, models []string) (Fallback, error) {
 }
 
 func (s *Store) SaveFallbackPlan(name string, models []string, strategy string, weights []int) (Fallback, error) {
+	return s.SaveFallbackConfig(name, models, strategy, weights, nil)
+}
+
+// SaveFallbackConfig saves a combo with its multi-model settings. A nil config
+// keeps whatever config the combo already has, so older clients that only send
+// name/models/strategy/weights do not wipe fusion/pipeline/jev settings; a
+// non-nil config replaces them (an empty one clears them).
+func (s *Store) SaveFallbackConfig(name string, models []string, strategy string, weights []int, config *ComboConfig) (Fallback, error) {
 	strategy, err := normalizeCombo(strategy)
 	if err != nil {
 		return Fallback{}, err
+	}
+	if config != nil {
+		if err := config.validate(); err != nil {
+			return Fallback{}, err
+		}
 	}
 	id, err := fallbackID(name)
 	if err != nil {
@@ -119,6 +134,7 @@ func (s *Store) SaveFallbackPlan(name string, models []string, strategy string, 
 	seen := map[string]bool{}
 	clean := make([]string, 0, len(models))
 	cleanWeights := make([]int, 0, len(models))
+	cleanTemplates := make([]string, 0, len(models))
 	for i, modelID := range models {
 		modelID = strings.TrimSpace(modelID)
 		if modelID == "" || seen[modelID] || strings.HasPrefix(modelID, "fallback/") {
@@ -141,9 +157,41 @@ func (s *Store) SaveFallbackPlan(name string, models []string, strategy string, 
 		seen[modelID] = true
 		clean = append(clean, modelID)
 		cleanWeights = append(cleanWeights, weight)
+		template := ""
+		if config != nil && i < len(config.StepTemplates) {
+			template = config.StepTemplates[i]
+		}
+		cleanTemplates = append(cleanTemplates, template)
 	}
 	if len(clean) < 2 {
 		return Fallback{}, errFallbackModels
+	}
+	if (strategy == "fusion" || strategy == "jev") && len(clean) > MaxPanelModels {
+		return Fallback{}, errString("fusion and jev combos are limited to 40 models")
+	}
+	finalConfig := ComboConfig{}
+	if config != nil {
+		finalConfig = *config
+		finalConfig.SynthesizerModel = strings.TrimSpace(finalConfig.SynthesizerModel)
+		finalConfig.JudgeModel = strings.TrimSpace(finalConfig.JudgeModel)
+		// Keep templates aligned with the models that survived de-duplication.
+		trimmed := cleanTemplates
+		for len(trimmed) > 0 && strings.TrimSpace(trimmed[len(trimmed)-1]) == "" {
+			trimmed = trimmed[:len(trimmed)-1]
+		}
+		finalConfig.StepTemplates = trimmed
+		for _, auxID := range []string{finalConfig.SynthesizerModel, finalConfig.JudgeModel} {
+			if auxID == "" {
+				continue
+			}
+			route, err := s.ResolveRoute(auxID)
+			if err != nil {
+				return Fallback{}, err
+			}
+			if err := fallbackStepAllowed(route); err != nil {
+				return Fallback{}, err
+			}
+		}
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -151,8 +199,17 @@ func (s *Store) SaveFallbackPlan(name string, models []string, strategy string, 
 	}
 	defer tx.Rollback()
 	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := tx.Exec(`INSERT INTO fallbacks (id, name, strategy, created_at) VALUES (?, ?, ?, ?)
-ON CONFLICT(id) DO UPDATE SET name = excluded.name, strategy = excluded.strategy`, id, strings.TrimSpace(name), strategy, now); err != nil {
+	configJSON := encodeComboConfig(finalConfig)
+	if config == nil {
+		// Preserve any saved multi-model settings.
+		var existing string
+		if err := tx.QueryRow(`SELECT COALESCE(config_json, '') FROM fallbacks WHERE id = ?`, id).Scan(&existing); err == nil {
+			configJSON = existing
+			finalConfig = decodeComboConfig(existing)
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO fallbacks (id, name, strategy, config_json, created_at) VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET name = excluded.name, strategy = excluded.strategy, config_json = excluded.config_json`, id, strings.TrimSpace(name), strategy, configJSON, now); err != nil {
 		return Fallback{}, err
 	}
 	if _, err := tx.Exec(`DELETE FROM fallback_steps WHERE fallback_id = ?`, id); err != nil {
@@ -170,7 +227,7 @@ ON CONFLICT(id) DO UPDATE SET name = excluded.name, strategy = excluded.strategy
 	if err := tx.Commit(); err != nil {
 		return Fallback{}, err
 	}
-	return Fallback{ID: id, Name: strings.TrimSpace(name), ModelID: "fallback/" + id, Strategy: strategy, Models: clean, Weights: cleanWeights, CreatedAt: created}, nil
+	return Fallback{ID: id, Name: strings.TrimSpace(name), ModelID: "fallback/" + id, Strategy: strategy, Models: clean, Weights: cleanWeights, Config: finalConfig, CreatedAt: created}, nil
 }
 
 func (s *Store) DeleteFallback(id string) error {

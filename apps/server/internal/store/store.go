@@ -133,13 +133,14 @@ type UsageRow struct {
 }
 
 type Fallback struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	ModelID   string   `json:"modelId"`
-	Strategy  string   `json:"strategy"`
-	Models    []string `json:"models"`
-	Weights   []int    `json:"weights"`
-	CreatedAt string   `json:"createdAt"`
+	ID        string      `json:"id"`
+	Name      string      `json:"name"`
+	ModelID   string      `json:"modelId"`
+	Strategy  string      `json:"strategy"`
+	Models    []string    `json:"models"`
+	Weights   []int       `json:"weights"`
+	Config    ComboConfig `json:"config"`
+	CreatedAt string      `json:"createdAt"`
 }
 
 func Open(path string, key []byte) (*Store, error) {
@@ -298,6 +299,7 @@ CREATE INDEX IF NOT EXISTS idx_provider_accounts_slug ON provider_accounts(provi
 		`ALTER TABLE request_logs ADD COLUMN route_note TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE fallbacks ADD COLUMN strategy TEXT NOT NULL DEFAULT 'priority'`,
 		`ALTER TABLE fallback_steps ADD COLUMN weight INTEGER NOT NULL DEFAULT 1`,
+		`ALTER TABLE fallbacks ADD COLUMN config_json TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE router_keys ADD COLUMN monthly_budget_usd REAL`,
 	} {
 		if _, err = s.db.Exec(alter); err != nil && !strings.Contains(err.Error(), "duplicate column") {

@@ -56,6 +56,8 @@ export default function App() {
               <Route element={<PanelShell />}>
                 <Route path="/" element={<OverviewPage />} />
                 <Route path="/providers" element={<ProvidersPage />} />
+                <Route path="/providers/services" element={<ServicesPage />} />
+                <Route path="/dashboard/providers/services" element={<Navigate to="/providers/services" replace />} />
                 <Route path="/providers/:slug" element={<ProviderPage />} />
                 <Route path="/keys" element={<KeysPage />} />
                 <Route path="/playground" element={<PlaygroundPage />} />

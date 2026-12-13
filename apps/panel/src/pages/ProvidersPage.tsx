@@ -1,6 +1,7 @@
 import { PanelPageHeader } from "@/components/layout/panel-page-header";
 import { ProviderMark } from "@/components/provider-mark";
 import { listProviders, type Provider, type ProviderCategory } from "@/lib/api";
+import { connectKindLabel, providerGuide } from "@/lib/provider-guides";
 import { readProviderListView, writeProviderListView } from "@/lib/provider-list-view";
 import { Search, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -19,6 +20,7 @@ export default function ProvidersPage() {
   const [debounced, setDebounced] = useState(urlQuery);
   const [category, setCategory] = useState(urlCategory);
   const [state, setState] = useState(urlState);
+  const [connect, setConnect] = useState(params.get("connect") || "all");
   const [categories, setCategories] = useState<ProviderCategory[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [total, setTotal] = useState(0);
@@ -134,6 +136,8 @@ export default function ProvidersPage() {
     return () => observer.disconnect();
   }, [category, debounced, loading, providers.length, state, total]);
 
+  const visible = connect === "all" ? providers : providers.filter((provider) => (providerGuide(provider)?.kind ?? provider.connectKind) === connect || (connect === "web" && ["cookie", "token"].includes(providerGuide(provider)?.kind ?? "")));
+
   return (
     <div>
       <div className="sticky top-0 z-10 -mx-4 mb-4 bg-[#f9fafb]/95 px-4 pt-1 pb-3 backdrop-blur-sm sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 dark:bg-[#101828]/95">
@@ -170,6 +174,14 @@ export default function ProvidersPage() {
           <option value="ready">Ready</option>
           <option value="setup">Needs setup</option>
         </select>
+        <select aria-label="Connection type" value={connect} onChange={(event) => setConnect(event.target.value)} className="h-9 rounded-lg border border-gray-200 bg-white px-2 text-sm dark:border-gray-700 dark:bg-white/5 dark:text-white">
+          <option value="all">Any connection</option>
+          <option value="apikey">API key</option>
+          <option value="oauth">OAuth sign-in</option>
+          <option value="web">Web login (cookie/token)</option>
+          <option value="local">Local app / CLI</option>
+        </select>
+        <Link to="/providers/services" className="text-sm font-medium text-brand-600 hover:underline">Embedded services</Link>
       </label>
       </div>
       {categories.length > 0 && (
@@ -199,18 +211,18 @@ export default function ProvidersPage() {
       {error && <p className="mb-4 text-sm text-error-500">{error}</p>}
       {(debounced || total > 0) && (
         <p className="mb-4 text-sm text-gray-500">
-          {providers.length} of {total}
+          {visible.length} of {total}{connect !== "all" ? " (connection filter applies to loaded providers — scroll to load more)" : ""}
         </p>
       )}
       {loading && providers.length === 0 ? (
         <div className="panel-card panel-card-body text-sm text-gray-500">Loading providers…</div>
-      ) : providers.length === 0 ? (
+      ) : visible.length === 0 ? (
         <div className="panel-card panel-card-body text-sm text-gray-500">
           {debounced ? "No providers match that search." : "No providers in this category."}
         </div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {providers.map((provider) => (
+          {visible.map((provider) => (
             <Link
               key={provider.slug}
               to={`/providers/${provider.slug}`}
@@ -230,7 +242,7 @@ export default function ProvidersPage() {
               </div>
               <div className="mt-4 flex items-center justify-between gap-3 text-xs text-gray-500">
                 <span className="truncate">
-                  {provider.activeModels} active / {provider.totalModels} models
+                  {provider.activeModels} active / {provider.totalModels} models · {connectKindLabel(provider)}
                 </span>
                 <span className="shrink-0">
                   {provider.accountCount > 1
@@ -261,7 +273,7 @@ function appendUnique(current: Provider[], next: Provider[]) {
 }
 
 function Status({ provider }: { provider: Provider }) {
-  const unsupported = provider.protocol === "unsupported";
+  const unsupported = provider.protocol === "unsupported" && !providerGuide(provider);
   const ready = !unsupported && provider.enabled && (provider.hasApiKey || provider.keyOptional);
   const label = unsupported ? "Unsupported" : ready ? "Ready" : "Setup";
   return (

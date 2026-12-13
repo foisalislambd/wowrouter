@@ -18,11 +18,18 @@ const autoTryLimit = 4
 // ErrNoAutoCandidates means auto was asked for before any chat model was ready.
 var ErrNoAutoCandidates = errors.New("turn on a chat model before using auto")
 
-// Plan is the ordered list of models a chat call should try.
+// Plan is the ordered list of models a chat call should try. For the
+// multi-model strategies (fusion, pipeline, jev) Routes keeps the saved
+// order, Config carries the combo settings with StepTemplates re-aligned to
+// the routes that still exist, and Synthesizer/Judge hold the resolved
+// auxiliary routes when the combo names one.
 type Plan struct {
-	Asked    string
-	Strategy string
-	Routes   []Route
+	Asked       string
+	Strategy    string
+	Routes      []Route
+	Config      ComboConfig
+	Synthesizer *Route
+	Judge       *Route
 }
 
 func normalizeCombo(value string) (string, error) {
@@ -77,8 +84,8 @@ func (s *Store) resolveAuto(asked, profile string) (Plan, error) {
 
 func (s *Store) resolveCombo(modelRef string) (Plan, error) {
 	id := strings.TrimPrefix(modelRef, "fallback/")
-	var strategy string
-	if err := s.db.QueryRow(`SELECT strategy FROM fallbacks WHERE id = ?`, id).Scan(&strategy); err != nil {
+	var strategy, configJSON string
+	if err := s.db.QueryRow(`SELECT strategy, COALESCE(config_json, '') FROM fallbacks WHERE id = ?`, id).Scan(&strategy, &configJSON); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Plan{}, ErrNotFound
 		}
@@ -92,8 +99,10 @@ func (s *Store) resolveCombo(modelRef string) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
+	config := decodeComboConfig(configJSON)
 	routes := make([]Route, 0, len(models))
 	usedWeights := make([]int, 0, len(models))
+	usedTemplates := make([]string, 0, len(models))
 	for i, modelID := range models {
 		route, err := s.ResolveRoute(modelID)
 		if errors.Is(err, ErrNotFound) {
@@ -108,9 +117,31 @@ func (s *Store) resolveCombo(modelRef string) (Plan, error) {
 		}
 		routes = append(routes, route)
 		usedWeights = append(usedWeights, weight)
+		template := ""
+		if i < len(config.StepTemplates) {
+			template = config.StepTemplates[i]
+		}
+		usedTemplates = append(usedTemplates, template)
 	}
 	if len(routes) == 0 {
 		return Plan{}, ErrFallbackEmpty
+	}
+	config.StepTemplates = usedTemplates
+	plan := Plan{Asked: modelRef, Strategy: strategy, Config: config}
+	if routeplan.IsMultiModel(strategy) {
+		// Panel/candidate/step order is the saved order; nothing re-ranks it.
+		plan.Routes = routes
+		if aux, err := s.resolveAuxRoute(config.SynthesizerModel); err != nil {
+			return Plan{}, err
+		} else {
+			plan.Synthesizer = aux
+		}
+		if aux, err := s.resolveAuxRoute(config.JudgeModel); err != nil {
+			return Plan{}, err
+		} else {
+			plan.Judge = aux
+		}
+		return plan, nil
 	}
 	order, err := s.comboOrder(id, strategy, routes, usedWeights)
 	if err != nil {
@@ -120,7 +151,26 @@ func (s *Store) resolveCombo(modelRef string) (Plan, error) {
 	for i, index := range order {
 		ordered[i] = routes[index]
 	}
-	return Plan{Asked: modelRef, Strategy: strategy, Routes: ordered}, nil
+	plan.Routes = ordered
+	return plan, nil
+}
+
+// resolveAuxRoute resolves a synthesizer/judge model id. An empty id or a
+// model that was removed since the combo was saved yields nil, and the
+// caller falls back to a panel/candidate model instead of failing the call.
+func (s *Store) resolveAuxRoute(modelID string) (*Route, error) {
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return nil, nil
+	}
+	route, err := s.ResolveRoute(modelID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &route, nil
 }
 
 func (s *Store) comboOrder(id, strategy string, routes []Route, weights []int) ([]int, error) {

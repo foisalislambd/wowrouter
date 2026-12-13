@@ -17,6 +17,8 @@ import (
 	"airoute/server/internal/provider/exec"
 	"airoute/server/internal/provider/openai"
 	"airoute/server/internal/resilience"
+	"airoute/server/internal/routeplan"
+	"airoute/server/internal/safety"
 	"airoute/server/internal/sse"
 	"airoute/server/internal/store"
 )
@@ -38,6 +40,9 @@ type Server struct {
 	rpmMu         sync.Mutex
 	rpmHits       map[string][]time.Time
 	breakers      *resilience.Breaker
+	safetyMu      sync.Mutex
+	safetyProxy   *safety.Proxy
+	safetyCA      *safety.CA
 }
 
 // Store is the persistence surface the HTTP layer needs.
@@ -74,10 +79,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/providers/{slug}/accounts/{id}", s.updateAccount)
 	mux.HandleFunc("DELETE /api/providers/{slug}/accounts/{id}", s.deleteAccount)
 	mux.HandleFunc("POST /api/providers/{slug}/test", s.testProvider)
+	mux.HandleFunc("GET /api/providers/{slug}/local-status", s.localStatus)
 	mux.HandleFunc("POST /api/providers/{slug}/oauth/device", s.oauthDevice)
 	mux.HandleFunc("POST /api/providers/{slug}/oauth/poll", s.oauthPoll)
 	mux.HandleFunc("POST /api/providers/{slug}/oauth/start", s.oauthPKCE)
 	mux.HandleFunc("POST /api/providers/{slug}/oauth/exchange", s.oauthExchange)
+	mux.HandleFunc("POST /api/providers/zed/discover", s.zedDiscoverHandler)
+	mux.HandleFunc("POST /api/providers/zed/import", s.zedImportHandler)
 	mux.HandleFunc("GET /oauth/callback", s.oauthCallback)
 	mux.HandleFunc("POST /v1/embeddings", s.gatewayEmbeddings)
 	mux.HandleFunc("POST /v1/audio/transcriptions", s.gatewayAudio)
@@ -138,6 +146,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/images/generations", s.gatewayImages)
 	mux.HandleFunc("POST /v1/videos/generations", s.gatewayVideos)
 	s.parityRoutes(mux)
+	s.safetyRoutes(mux)
 	mux.HandleFunc("/", s.spa)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.allowPanel(w, r) {
@@ -262,6 +271,8 @@ func (s *Server) testProvider(w http.ResponseWriter, r *http.Request) {
 		APIKey    *string `json:"apiKey"`
 		BaseURL   *string `json:"baseUrl"`
 		AccountID *string `json:"accountId"`
+		Prompt    *string `json:"prompt"`
+		Model     *string `json:"model"`
 	}
 	if err := readJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON body")
@@ -313,6 +324,10 @@ func (s *Server) testProvider(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, credentialMissingMessage(slug))
 		return
 	}
+	if protocol == catalog.ProtocolMedia {
+		writeAPIError(w, http.StatusBadRequest, "this is a media-generation provider with no chat model. Test it by generating an image: POST /v1/images/generations")
+		return
+	}
 	if protocol == catalog.ProtocolExecutor {
 		upstream := "auto"
 		count := 0
@@ -322,7 +337,19 @@ func (s *Server) testProvider(w http.ResponseWriter, r *http.Request) {
 				upstream = def.Models[0].UpstreamID
 			}
 		}
-		result, err := exec.Chat(r.Context(), slug, upstream, apiKey, []byte(`{"messages":[{"role":"user","content":"Reply with ok"}]}`))
+		if body.Model != nil && strings.TrimSpace(*body.Model) != "" {
+			upstream = strings.TrimSpace(*body.Model)
+		}
+		prompt := "Reply with ok"
+		if body.Prompt != nil && strings.TrimSpace(*body.Prompt) != "" {
+			prompt = strings.TrimSpace(*body.Prompt)
+		}
+		chatBody, _ := json.Marshal(map[string]any{"messages": []map[string]string{{"role": "user", "content": prompt}}})
+		result, err := exec.Chat(r.Context(), slug, upstream, apiKey, chatBody)
+		if result.UpdatedSecret != "" && body.AccountID != nil && strings.TrimSpace(*body.AccountID) != "" {
+			updated := result.UpdatedSecret
+			_, _ = s.Store.UpdateAccount(slug, strings.TrimSpace(*body.AccountID), store.AccountInput{APIKey: &updated})
+		}
 		if err != nil {
 			writeAPIError(w, http.StatusBadGateway, err.Error())
 			return
@@ -348,6 +375,38 @@ func (s *Server) testProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "upstreamModels": count})
+}
+
+// localStatus reports whether a local CLI/app provider binary is present,
+// with install/login guidance from the executor registry.
+func (s *Server) localStatus(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	for _, info := range exec.LocalProviders() {
+		if info.Slug != slug {
+			continue
+		}
+		path, found := exec.DetectLocal(slug)
+		detail := info.Install + " " + info.Login
+		if info.Binary == "" {
+			// No local program (oauth/media/import): nothing to detect.
+			writeJSON(w, http.StatusOK, map[string]any{
+				"installed": true, "detail": detail, "auth": info.Auth,
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"installed": found, "path": path, "detail": detail, "auth": info.Auth,
+		})
+		return
+	}
+	if slug == "zed" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"installed": exec.ZedInstalled(),
+			"detail":    "Import reads Zed keychain credentials on this computer.",
+		})
+		return
+	}
+	writeAPIError(w, http.StatusNotFound, "not a local provider")
 }
 
 func (s *Server) listActiveModels(w http.ResponseWriter, _ *http.Request) {
@@ -604,6 +663,10 @@ func (s *Server) proxyChat(w http.ResponseWriter, r *http.Request, source, keyID
 	}
 	r = r.WithContext(withDecision(r.Context(), routeDecision{Asked: plan.Asked, Strategy: plan.Strategy}))
 	body = s.decorateChat(r, body)
+	if routeplan.IsMultiModel(plan.Strategy) {
+		s.proxyMultiModel(w, r, source, keyID, plan, body, started)
+		return
+	}
 	if hit := s.cacheLookup(r, plan.Asked, body); hit != nil {
 		w.Header().Set("X-WowRouter-Cache", "hit")
 		_ = s.addRouteLog(r, store.LogInput{

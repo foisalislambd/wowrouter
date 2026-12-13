@@ -14,6 +14,7 @@ import (
 	"airoute/server/internal/oauthflow"
 	"airoute/server/internal/provider/adapt"
 	"airoute/server/internal/provider/openai"
+	"airoute/server/internal/routeplan"
 	"airoute/server/internal/store"
 	"airoute/server/internal/wire"
 )
@@ -87,6 +88,24 @@ func (s *Server) gatewayTranslated(w http.ResponseWriter, r *http.Request, forma
 	}
 	chatBody = s.decorateChat(r, chatBody)
 	r = r.WithContext(withDecision(r.Context(), routeDecision{Asked: plan.Asked, Strategy: plan.Strategy}))
+	if routeplan.IsMultiModel(plan.Strategy) {
+		// Run the combo in OpenAI shape, then translate the buffered result.
+		rec := newCapture()
+		s.proxyMultiModel(rec, r, "gateway", keyID, plan, forceStream(chatBody, false), started)
+		for _, header := range []string{"X-WowRouter-Strategy", "X-WowRouter-Asked", "X-WowRouter-Model", "X-WowRouter-Fusion-Panel", "X-WowRouter-Jev-Scores", "X-WowRouter-Jev-Fallback"} {
+			if value := rec.Header().Get(header); value != "" {
+				w.Header().Set(header, value)
+			}
+		}
+		if rec.Code >= 400 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write(rec.buf.Bytes())
+			return
+		}
+		s.writeTranslated(w, format, plan.Asked, rec.buf.Bytes(), stream)
+		return
+	}
 	if hit := s.cacheLookup(r, plan.Asked, chatBody); hit != nil && !stream {
 		s.writeTranslated(w, format, plan.Asked, hit, false)
 		return

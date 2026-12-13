@@ -126,16 +126,17 @@ func (s *Server) listFallbacks(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) saveFallback(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Name     string   `json:"name"`
-		Models   []string `json:"models"`
-		Strategy string   `json:"strategy"`
-		Weights  []int    `json:"weights"`
+		Name     string             `json:"name"`
+		Models   []string           `json:"models"`
+		Strategy string             `json:"strategy"`
+		Weights  []int              `json:"weights"`
+		Config   *store.ComboConfig `json:"config"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	item, err := s.Store.SaveFallbackPlan(body.Name, body.Models, body.Strategy, body.Weights)
+	item, err := s.Store.SaveFallbackConfig(body.Name, body.Models, body.Strategy, body.Weights, body.Config)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, err.Error())
 		return

@@ -1,10 +1,16 @@
 import { PanelPageHeader } from "@/components/layout/panel-page-header";
 import { DangerButton, EmptyState, useToast } from "@/components/ui/feedback";
 import { PageTabs, routeTabs } from "@/components/ui/page-tabs";
-import { deleteFallback, listActiveModels, listFallbacks, saveFallback, type FallbackChain, type Model } from "@/lib/api";
+import { ModelPicker } from "@/components/model-picker";
+import { deleteFallback, listActiveModels, listFallbacks, saveFallback, type FallbackChain, type Model, type StrategyConfig } from "@/lib/api";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
+const multiModel = new Set(["fusion", "pipeline", "jev"]);
+
 const strategies = [
+  { id: "fusion", label: "Fusion — merge answers", detail: "Send the request to every model in parallel, then a synthesizer model merges the answers into one reply. Costs one call per model plus the synthesizer." },
+  { id: "pipeline", label: "Pipeline — chain steps", detail: "Run the models in order. Each step receives the previous step's output, shaped by its prompt template." },
+  { id: "jev", label: "Jev — judge picks best", detail: "Run every model in parallel, a judge model scores the answers, and the best one is returned. Scores are logged in Activity." },
   { id: "priority", label: "Priority", detail: "Try the list from the top. The next model runs only if the earlier one fails." },
   { id: "round-robin", label: "Round robin", detail: "Start at the next model on each call, then continue down the list if that one fails." },
   { id: "weighted", label: "Weighted", detail: "Start on a model more often when its weight is higher, then fall through the rest." },
@@ -42,6 +48,11 @@ export default function FallbackPage() {
   const [strategy, setStrategy] = useState("priority");
   const [picked, setPicked] = useState<string[]>([]);
   const [weights, setWeights] = useState<Record<string, number>>({});
+  const [synthesizer, setSynthesizer] = useState("");
+  const [judge, setJudge] = useState("");
+  const [templates, setTemplates] = useState<Record<string, string>>({});
+  const [timeoutSec, setTimeoutSec] = useState(120);
+  const [maxParallel, setMaxParallel] = useState(4);
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -73,16 +84,29 @@ export default function FallbackPage() {
     setBusy(true);
     setError("");
     try {
+      const config: StrategyConfig | undefined = multiModel.has(strategy)
+        ? {
+            ...(strategy === "fusion" ? { synthesizerModel: synthesizer } : {}),
+            ...(strategy === "jev" ? { judgeModel: judge } : {}),
+            ...(strategy === "pipeline" ? { stepTemplates: picked.map((id) => templates[id] ?? "") } : {}),
+            timeoutMs: Math.max(1, timeoutSec) * 1000,
+            maxParallel: Math.max(1, maxParallel),
+          }
+        : undefined;
       const saved = await saveFallback(
         name.trim(),
         picked,
         strategy,
         picked.map((id) => weights[id] || 1),
+        config,
       );
       setChains((current) => [saved, ...current.filter((item) => item.id !== saved.id)]);
       setName("");
       setPicked([]);
       setWeights({});
+      setSynthesizer("");
+      setJudge("");
+      setTemplates({});
       setQuery("");
       toast("Combo saved");
     } catch (err) {
@@ -99,7 +123,7 @@ export default function FallbackPage() {
   }
 
   async function onDuplicate(chain: FallbackChain) {
-    const saved = await saveFallback(`${chain.name} copy`, chain.models, chain.strategy, chain.weights?.length ? chain.weights : chain.models.map(() => 1));
+    const saved = await saveFallback(`${chain.name} copy`, chain.models, chain.strategy, chain.weights?.length ? chain.weights : chain.models.map(() => 1), chain.config);
     setChains((current) => [saved, ...current]);
     toast("Combo duplicated");
   }
@@ -125,7 +149,7 @@ export default function FallbackPage() {
       </section>
       <form onSubmit={onSave} className="panel-card panel-card-body mb-4 space-y-3">
         <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Combo</h2>
-        <p className="text-sm text-gray-600 dark:text-gray-300">A named list you call as <span className="font-mono text-xs">fallback/name</span>. If the first try fails, the next model in the order runs.</p>
+        <p className="text-sm text-gray-600 dark:text-gray-300">A named list you call as <span className="font-mono text-xs">fallback/name</span>. Fallback strategies try models in order until one answers. Fusion, pipeline, and jev run several models per request — every sub-call is logged in Activity under the parent request, and quota, lockout, and budget rules still apply.</p>
         <input
           value={name}
           onChange={(event) => setName(event.target.value)}
@@ -166,9 +190,38 @@ export default function FallbackPage() {
                   <button type="button" className="text-xs text-gray-500" onClick={() => move(index, 1)} disabled={index === picked.length - 1}>Down</button>
                   <button type="button" className="text-xs text-error-500" onClick={() => setPicked((current) => current.filter((item) => item !== id))}>Remove</button>
                 </span>
+                {strategy === "pipeline" && (
+                  <textarea
+                    value={templates[id] ?? ""}
+                    onChange={(event) => setTemplates((current) => ({ ...current, [id]: event.target.value }))}
+                    rows={2}
+                    placeholder={index === 0 ? "Step prompt (optional). {{prompt}} is the original request." : "Step prompt (optional). {{previous}} is the last step's output, {{prompt}} the original request."}
+                    aria-label={`Prompt template for step ${index + 1}`}
+                    className="mt-2 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
+                  />
+                )}
               </li>
             ))}
           </ol>
+        )}
+        {strategy === "fusion" && (
+          <ModelPicker label="Synthesizer model" hint="Reads every answer and writes the final reply. Streaming clients see this step stream." models={models} value={synthesizer} onChange={setSynthesizer} />
+        )}
+        {strategy === "jev" && (
+          <ModelPicker label="Judge model" hint="Scores each candidate answer; the best one is returned and the scores are logged in Activity." models={models} value={judge} onChange={setJudge} />
+        )}
+        {multiModel.has(strategy) && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block text-sm text-gray-700 dark:text-gray-200">
+              Timeout per sub-call (seconds)
+              <input type="number" min={5} max={1800} value={timeoutSec} onChange={(event) => setTimeoutSec(Number(event.target.value))} className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white" />
+            </label>
+            <label className="block text-sm text-gray-700 dark:text-gray-200">
+              Max parallel models
+              <input type="number" min={1} max={16} value={maxParallel} onChange={(event) => setMaxParallel(Number(event.target.value))} disabled={strategy === "pipeline"} className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 disabled:opacity-50 dark:border-gray-700 dark:bg-white/5 dark:text-white" />
+              {strategy === "pipeline" && <span className="mt-1 block text-xs text-gray-500">Pipeline steps run one after another.</span>}
+            </label>
+          </div>
         )}
         <input
           value={query}
@@ -193,11 +246,13 @@ export default function FallbackPage() {
         )}
         <button
           type="submit"
-          disabled={busy || picked.length < 2 || !name.trim()}
+          disabled={busy || picked.length < 2 || !name.trim() || (strategy === "fusion" && !synthesizer) || (strategy === "jev" && !judge)}
           className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60"
         >
           Save combo
         </button>
+        {strategy === "fusion" && !synthesizer && <p className="text-xs text-gray-500">Pick a synthesizer model to save a fusion combo.</p>}
+        {strategy === "jev" && !judge && <p className="text-xs text-gray-500">Pick a judge model to save a jev combo.</p>}
       </form>
       <div className="panel-card overflow-hidden">
         {chains.length === 0 ? (
@@ -209,9 +264,10 @@ export default function FallbackPage() {
                 <div>
                   <p className="text-sm font-medium text-gray-900 dark:text-white">{chain.name}</p>
                   <p className="mt-1 font-mono text-xs text-brand-500">{chain.modelId}</p>
-                  <p className="mt-1 text-xs text-gray-500">{labelFor(chain.strategy)} · {chain.models.join(" → ")}</p>
+                  <p className="mt-1 text-xs text-gray-500">{labelFor(chain.strategy)} · {chain.models.join(chain.strategy === "pipeline" ? " → " : " + ")}{configSummary(chain)}</p>
                 </div>
                 <div className="flex gap-3">
+                  <button type="button" className="text-sm text-brand-600" onClick={() => loadChain(chain)}>Edit</button>
                   <button type="button" className="text-sm text-brand-600" onClick={() => onDuplicate(chain).catch((err: Error) => setError(err.message))}>Duplicate</button>
                   <DangerButton label="Delete" title={`Delete ${chain.name}?`} body="Clients using this combo id fall back to a missing model." onConfirm={() => onDelete(chain.id)} />
                 </div>
@@ -222,6 +278,19 @@ export default function FallbackPage() {
       </div>
     </div>
   );
+
+  function loadChain(chain: FallbackChain) {
+    setName(chain.name);
+    setStrategy(chain.strategy);
+    setPicked(chain.models);
+    setWeights(Object.fromEntries(chain.models.map((id, index) => [id, chain.weights?.[index] ?? 1])));
+    setSynthesizer(chain.config?.synthesizerModel ?? "");
+    setJudge(chain.config?.judgeModel ?? "");
+    setTemplates(Object.fromEntries(chain.models.map((id, index) => [id, chain.config?.stepTemplates?.[index] ?? ""])));
+    if (chain.config?.timeoutMs) setTimeoutSec(Math.round(chain.config.timeoutMs / 1000));
+    if (chain.config?.maxParallel) setMaxParallel(chain.config.maxParallel);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
 
   function move(index: number, delta: number) {
     setPicked((current) => {
@@ -237,4 +306,15 @@ export default function FallbackPage() {
 
 function labelFor(strategy: string) {
   return strategies.find((item) => item.id === strategy)?.label ?? "Priority";
+}
+
+function configSummary(chain: FallbackChain) {
+  const config = chain.config;
+  if (!config) return "";
+  const parts: string[] = [];
+  if (config.synthesizerModel) parts.push(`synthesizer ${config.synthesizerModel}`);
+  if (config.judgeModel) parts.push(`judge ${config.judgeModel}`);
+  if (config.maxParallel) parts.push(`max ${config.maxParallel} parallel`);
+  if (config.timeoutMs) parts.push(`${Math.round(config.timeoutMs / 1000)}s timeout`);
+  return parts.length ? ` · ${parts.join(" · ")}` : "";
 }

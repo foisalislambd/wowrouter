@@ -30,6 +30,9 @@ const (
 	StrategyCache         = "cache-optimized"
 	StrategyLKGP          = "lkgp"
 	StrategyLatency       = "latency"
+	StrategyFusion        = "fusion"
+	StrategyPipeline      = "pipeline"
+	StrategyJev           = "jev"
 )
 
 // Window is what we know about one target's quota. Remaining -1 means the provider did not say.
@@ -77,7 +80,7 @@ func NormalizeStrategy(value string) (string, error) {
 	case StrategyRoundRobin, StrategyWeighted, StrategyCost, StrategyLeastUsed,
 		StrategyFillFirst, StrategyHeadroom, StrategyResetWindow, StrategyQuotaWeighted, StrategyQuotaShare,
 		StrategyP2C, StrategyRandom, StrategyStrictRandom, StrategyCostOptimized, StrategyResetAware,
-		StrategyExpiryFirst, StrategyContext, StrategyContextRelay, StrategyCache, StrategyLKGP, StrategyLatency:
+		StrategyExpiryFirst, StrategyContext, StrategyContextRelay, StrategyCache, StrategyLKGP, StrategyLatency, StrategyFusion, StrategyPipeline, StrategyJev:
 		return strings.ToLower(strings.TrimSpace(value)), nil
 	default:
 		return "", errStrategy
@@ -414,4 +417,16 @@ type strategyError string
 
 func (e strategyError) Error() string { return string(e) }
 
-const errStrategy strategyError = "strategy must be priority, round-robin, weighted, cost, least-used, fill-first, headroom, reset-window, quota-weighted, or quota-share"
+const errStrategy strategyError = "strategy must be a known combo strategy such as priority, round-robin, weighted, fusion, pipeline, or jev"
+
+// IsMultiModel reports whether a strategy runs more than one model per request
+// (fusion panel + synthesizer, pipeline chain, jev candidates + judge) instead
+// of picking one target with fallback. Order/OrderChoices keep the saved order
+// for these; execution lives in the HTTP layer.
+func IsMultiModel(strategy string) bool {
+	switch strings.ToLower(strings.TrimSpace(strategy)) {
+	case StrategyFusion, StrategyPipeline, StrategyJev:
+		return true
+	}
+	return false
+}

@@ -1,0 +1,95 @@
+package store
+
+import (
+	"encoding/json"
+	"strings"
+)
+
+// ComboConfig carries the extra settings a multi-model combo needs. It is
+// stored as JSON in fallbacks.config_json so older combos (empty string) and
+// older binaries keep working. Zero values mean "use the default".
+type ComboConfig struct {
+	// SynthesizerModel merges the fusion panel answers. Empty means the
+	// first panel model that answered.
+	SynthesizerModel string `json:"synthesizerModel,omitempty"`
+	// JudgeModel scores the jev candidates. Empty means the first candidate.
+	JudgeModel string `json:"judgeModel,omitempty"`
+	// StepTemplates holds one optional prompt template per combo model, in
+	// the same order as Fallback.Models. Pipeline templates may use
+	// {{input}} (the original user request) and {{previous}} (the prior
+	// step's output).
+	StepTemplates []string `json:"stepTemplates,omitempty"`
+	// TimeoutMS caps each buffered sub-call (fusion/jev panel member,
+	// pipeline intermediate step, jev judge). 0 means the default (90s for
+	// parallel panel/candidate calls, no extra cap for pipeline steps).
+	// The streamed final step is never cut by this timeout.
+	TimeoutMS int `json:"timeoutMs,omitempty"`
+	// MaxParallel caps how many panel/candidate calls run at once.
+	// 0 means all of them (fusion/jev panels are capped at 40 models).
+	MaxParallel int `json:"maxParallel,omitempty"`
+}
+
+const (
+	// MaxPanelModels caps fusion/jev fan-out so one request cannot buffer
+	// an unbounded number of full answers in memory.
+	MaxPanelModels  = 40
+	maxTemplateLen  = 20000
+	maxComboTimeout = 600000
+)
+
+// IsZero reports whether no multi-model settings were supplied.
+func (c ComboConfig) IsZero() bool {
+	if strings.TrimSpace(c.SynthesizerModel) != "" ||
+		strings.TrimSpace(c.JudgeModel) != "" ||
+		c.TimeoutMS != 0 || c.MaxParallel != 0 {
+		return false
+	}
+	for _, template := range c.StepTemplates {
+		if strings.TrimSpace(template) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func (c ComboConfig) validate() error {
+	if c.TimeoutMS < 0 || c.TimeoutMS > maxComboTimeout {
+		return errString("timeoutMs must be from 0 to 600000")
+	}
+	if c.MaxParallel < 0 || c.MaxParallel > MaxPanelModels {
+		return errString("maxParallel must be from 0 to 40")
+	}
+	for _, template := range c.StepTemplates {
+		if len(template) > maxTemplateLen {
+			return errString("step templates must be at most 20000 characters")
+		}
+	}
+	for _, modelID := range []string{c.SynthesizerModel, c.JudgeModel} {
+		if strings.HasPrefix(strings.TrimSpace(modelID), "fallback/") {
+			return errString("synthesizer and judge must be single models, not combos")
+		}
+	}
+	return nil
+}
+
+func encodeComboConfig(c ComboConfig) string {
+	c.SynthesizerModel = strings.TrimSpace(c.SynthesizerModel)
+	c.JudgeModel = strings.TrimSpace(c.JudgeModel)
+	if c.IsZero() {
+		return ""
+	}
+	raw, err := json.Marshal(c)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+func decodeComboConfig(raw string) ComboConfig {
+	var config ComboConfig
+	if strings.TrimSpace(raw) == "" {
+		return config
+	}
+	_ = json.Unmarshal([]byte(raw), &config)
+	return config
+}

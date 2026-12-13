@@ -28,6 +28,10 @@ type oauthPending struct {
 
 func (s *Server) oauthDevice(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
+	if slug == "kilocode" {
+		s.kilocodeDevice(w, r)
+		return
+	}
 	def, ok := catalog.BySlug(slug)
 	if !ok {
 		writeAPIError(w, http.StatusNotFound, "provider not found")
@@ -120,6 +124,10 @@ func (s *Server) oauthPoll(w http.ResponseWriter, r *http.Request) {
 	s.oauthMu.Unlock()
 	if !ok {
 		writeAPIError(w, http.StatusBadRequest, "start sign-in first")
+		return
+	}
+	if slug == "kilocode" {
+		s.kilocodePoll(w, r, pending)
 		return
 	}
 	form := url.Values{}

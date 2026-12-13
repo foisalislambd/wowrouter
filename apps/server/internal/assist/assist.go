@@ -3,20 +3,27 @@ package assist
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"sort"
 	"strings"
 	"unicode"
 )
 
-// Modes the router can apply locally. Neural compressors are not bundled.
+// KnownMode reports whether mode is a compression mode the router knows.
+// llmlingua and omniglyph need an optional sidecar (see engines.go); their
+// model weights are never bundled.
 func KnownMode(mode string) bool {
-	switch strings.TrimSpace(mode) {
-	case "", "off", "light", "caveman", "dedup", "headroom", "rtk", "terse", "ultra":
+	mode = strings.TrimSpace(mode)
+	if mode == "" {
 		return true
-	default:
-		return false
 	}
+	for _, known := range Modes {
+		if mode == known {
+			return true
+		}
+	}
+	return false
 }
 
 // Apply rewrites text message parts. Tool calls, images, and unknown JSON stay as they are.
@@ -40,7 +47,13 @@ func Rewrite(text, mode string) string {
 	case "dedup":
 		return dedupLines(text)
 	case "headroom":
-		return headroom(text)
+		return headroomLocal(text)
+	case "llmlingua":
+		// Synchronous form: heuristic pruning. RewriteE prefers the sidecar.
+		return pruneTokens(text, 0.5)
+	case "omniglyph":
+		// Context-as-image needs the sidecar; no honest text fallback.
+		return text
 	case "rtk":
 		return dropShell(squeeze(text))
 	case "terse":
@@ -78,7 +91,7 @@ func rewriteMessages(body []byte, mode string) []byte {
 		}
 	}
 	if system, ok := parsed["system"].(string); ok {
-		next := Rewrite(system, mode)
+		next := rewriteEngine(system, mode)
 		if next != system {
 			parsed["system"] = next
 			changed = true
@@ -170,7 +183,7 @@ func dropShell(text string) string {
 
 func rewriteContent(content any, mode string) (any, bool) {
 	if text, ok := content.(string); ok {
-		next := Rewrite(text, mode)
+		next := rewriteEngine(text, mode)
 		return next, next != text
 	}
 	parts, ok := content.([]any)
@@ -187,7 +200,7 @@ func rewriteContent(content any, mode string) (any, bool) {
 		if !ok {
 			continue
 		}
-		next := Rewrite(text, mode)
+		next := rewriteEngine(text, mode)
 		if next != text {
 			item["text"] = next
 			changed = true
@@ -435,4 +448,21 @@ func SameJSON(a, b []byte) bool {
 	leftRaw, _ := json.Marshal(left)
 	rightRaw, _ := json.Marshal(right)
 	return bytes.Equal(leftRaw, rightRaw)
+}
+
+// rewriteEngine runs sidecar-backed modes through the shared compressor and
+// fails open (original text) when a configured sidecar errors mid-chat, the
+// same fail-open policy OmniRoute uses for these engines. The preview API
+// surfaces the error instead.
+func rewriteEngine(text, mode string) string {
+	switch mode {
+	case "headroom", "llmlingua", "omniglyph":
+		out, _, err := shared.RewriteE(context.Background(), text, mode, 0)
+		if err != nil {
+			return text
+		}
+		return out
+	default:
+		return Rewrite(text, mode)
+	}
 }

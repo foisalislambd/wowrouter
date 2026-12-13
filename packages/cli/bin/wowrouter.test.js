@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { parseArgs, urls } = require("./wowrouter.js");
+const { parseArgs, urls, COMMANDS, STRATEGIES } = require("./wowrouter.js");
 
 test("default command starts and opens the panel", () => {
   const opts = parseArgs([]);
@@ -44,4 +44,30 @@ test("base URL is the OpenAI prefix", () => {
     panel: "http://127.0.0.1:8787",
     api: "http://127.0.0.1:8787/v1",
   });
+});
+
+test("subcommands and positional args parse", () => {
+  const providers = parseArgs(["providers", "enable", "openai", "--json"]);
+  assert.equal(providers.command, "providers");
+  assert.equal(providers.subcommand, "enable");
+  assert.deepEqual(providers.positional, ["openai"]);
+  assert.equal(providers.json, true);
+  const combo = parseArgs(["combos", "create", "--name", "trio", "--models", "a/m1,b/m2", "--strategy", "fusion", "--json"]);
+  assert.equal(combo.name, "trio");
+  assert.equal(combo.models, "a/m1,b/m2");
+  assert.equal(combo.strategy, "fusion");
+  const settings = parseArgs(["settings", "set", "--compression", "llmlingua", "--no-cache", "--memory"]);
+  assert.equal(settings.compression, "llmlingua");
+  assert.equal(settings.cache, false);
+  assert.equal(settings.memory, true);
+});
+
+test("every command accepts --json", () => {
+  for (const command of COMMANDS) {
+    assert.equal(parseArgs([command, "--json"]).json, true, command);
+  }
+});
+
+test("strategies include the multi-model ones", () => {
+  for (const name of ["fusion", "pipeline", "jev"]) assert.ok(STRATEGIES.includes(name), name);
 });

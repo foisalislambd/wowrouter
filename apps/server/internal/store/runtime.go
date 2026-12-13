@@ -116,7 +116,7 @@ func (s *Store) SaveFeatures(in Features) (Features, error) {
 	mode := "off"
 	if in.Compression != "" && in.Compression != "off" {
 		if !assist.KnownMode(in.Compression) {
-			return Features{}, errString("compression must be off, light, caveman, dedup, headroom, rtk, terse, or ultra")
+			return Features{}, errString("compression must be off, light, caveman, dedup, headroom, rtk, terse, ultra, llmlingua, or omniglyph")
 		}
 		mode = in.Compression
 	}

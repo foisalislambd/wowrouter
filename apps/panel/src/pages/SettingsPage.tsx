@@ -2,7 +2,8 @@ import { PanelPageHeader } from "@/components/layout/panel-page-header";
 import { ConfirmDialog, useToast } from "@/components/ui/feedback";
 import { Link } from "react-router-dom";
 import { hiddenNavHrefs, panelNavItems, saveHiddenNav } from "@/config/panel.config";
-import { clearActivity, getDesktop, getSession, getSettings, saveDesktop, saveFeatures, saveOIDC, savePanelAuth, type Features } from "@/lib/api";
+import { SafetySettingsSection } from "@/components/safety-settings";
+import { clearActivity, getDesktop, getSafety, getSession, getSettings, saveDesktop, saveFeatures, saveOIDC, savePanelAuth, type Features, type SafetySettings } from "@/lib/api";
 import { useEffect, useState } from "react";
 
 export default function SettingsPage() {
@@ -25,6 +26,7 @@ export default function SettingsPage() {
   const [clientSecret, setClientSecret] = useState("");
   const [redirectUrl, setRedirectUrl] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
+  const [safety, setSafety] = useState<SafetySettings | undefined>(undefined);
   const toast = useToast();
 
   useEffect(() => {
@@ -42,6 +44,9 @@ export default function SettingsPage() {
         setRedirectUrl(result.redirectUrl || "");
       })
       .catch((err: Error) => setError(err.message));
+    getSafety()
+      .then((result) => setSafety(result.safety))
+      .catch(() => setSafety(undefined));
     getDesktop()
       .then((result) => {
         setOsName(result.os);
@@ -235,10 +240,12 @@ export default function SettingsPage() {
                 <option value="light">Light — squeeze spaces</option>
                 <option value="caveman">Caveman — drop filler words</option>
                 <option value="dedup">Dedup — drop repeated lines</option>
-                <option value="headroom">Headroom — keep code, the ends, and the most specific sentences</option>
+                <option value="headroom">Headroom — sidecar on port 8788, local tabular compaction as fallback</option>
                 <option value="rtk">RTK — drop shell prompt lines</option>
                 <option value="terse">Terse</option>
                 <option value="ultra">Ultra</option>
+                <option value="llmlingua">LLMLingua — sidecar model, heuristic pruning until configured</option>
+                <option value="omniglyph">OmniGlyph — context-as-image sidecar (vision models)</option>
               </select>
             </label>
             <label className="flex items-center gap-2">
@@ -259,6 +266,7 @@ export default function SettingsPage() {
             </button>
           </div>
         </div>
+        <SafetySettingsSection initial={safety} />
         <SidebarChoices />
         <div className="border-t border-gray-100 pt-4 dark:border-gray-800">
           <p className="text-xs tracking-wide text-gray-500 uppercase">Background</p>

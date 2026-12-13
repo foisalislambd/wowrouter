@@ -2,6 +2,19 @@
 
 Versions follow the `version` field in the root `package.json`. Releases are published from `main`.
 
+## Unreleased
+
+- OmniRoute parity: the 44 previously-off providers now have executors — web-login (cookie/token paste, guided steps, Test connection), local CLI/app (Auggie, Codex app-server, Devin CLI/agentic, ZCode, Zed keychain import), QwenWork Enterprise, and media generation (RenderHour image/video, Adobe Firefly image). Fixture-tested against OmniRoute's request shapes; no live-account verification yet. Web-login providers may violate those sites' terms.
+- Missing catalog providers added: baidu and qianfan (split from the duplicated baidu-qianfan audit row), apito, teamorouter, lightning-ai, uncensored-chat.
+- Routing: fusion, pipeline, and jev/judge multi-model strategies with synthesizer/judge/template/timeout/max-parallel config in the panel, CLI, and MCP. Sub-calls respect breaker, lockout, quota, budget, and cost tracking and are logged in Activity.
+- Optional browser transport for sites that need a real browser session: off by default, no browser bundled or downloaded (`WOWROUTER_BROWSER_TRANSPORT`, `WOWROUTER_CHROMIUM_PATH`, `WOWROUTER_CDP_URL`); `Dockerfile.browser` builds the browser variant.
+- Safety-gated features, all off by default in Settings: MITM/TLS interception with local CA and capture to Activity, allow-list embedded-service proxy/relay, local-folder plugins with per-plugin enable, allow-listed shell launch with exact-command confirmation, and local radar/leaderboard with opt-in sharing.
+- Kilo Code device sign-in no longer needs `KILOCODE_OAUTH_CLIENT_ID`; token paste from app.kilo.ai is documented on the provider page.
+
+- Compression: `llmlingua` and `omniglyph` modes plus a Headroom sidecar backend (`POST /v1/compress`, port 8788). Sidecars are optional (`WOWROUTER_HEADROOM_URL`, `WOWROUTER_LLMLINGUA_URL`, `WOWROUTER_OMNIGLYPH_URL`); LLMLingua weights download on demand with progress (`GET /api/compression/status`) and are never bundled. Without a sidecar, headroom falls back to local SmartCrusher tabular compaction, llmlingua to a labelled token-pruning heuristic, and omniglyph reports a setup error.
+- MCP: provider CRUD, key management, combo/strategy management (including fusion, pipeline, jev names), activity search/export, webhooks, cache, quota, settings, compression, and health tools. Mutating tools need a panel session when the panel password is on.
+- CLI: `providers`, `keys`, `combos`, `activity`, `webhooks`, `cache`, `quota`, `settings`, and `compression` subcommands with `--json` on every command, for both `wowrouter` and `airoute`.
+
 ## 1.8.0
 
 The provider catalog now includes the model APIs from the public provider list that were not already in WowRouter. `docs/provider-list-audit.md` records every entry as already present, added, or skipped.

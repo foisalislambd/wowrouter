@@ -35,6 +35,26 @@ func applySupport(providers []Provider) []Provider {
 			providers[i].Models = note.Models
 		}
 	}
+	for slug, note := range parityOverrides() {
+		for i := range providers {
+			if providers[i].Slug != slug {
+				continue
+			}
+			providers[i].Protocol = note.Protocol
+			if note.BaseURL != "" {
+				providers[i].DefaultBaseURL = note.BaseURL
+			}
+			if note.Summary != "" {
+				providers[i].Summary = note.Summary
+			}
+			if note.KeyOptional {
+				providers[i].KeyOptional = true
+			}
+			if len(note.Models) > 0 && len(providers[i].Models) == 0 {
+				providers[i].Models = note.Models
+			}
+		}
+	}
 	return applyWire(providers)
 }
 
