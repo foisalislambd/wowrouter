@@ -12,6 +12,8 @@ export type Provider = {
   apiKeyHint: string
   enabled: boolean
   accountStrategy: string
+  customHeaders?: Record<string, string>
+  oauthFlow?: string
   accountCount: number
   activeModels: number
   totalModels: number
@@ -161,7 +163,7 @@ export function getProvider(slug: string) {
 
 export function updateProvider(
   slug: string,
-  body: { apiKey?: string; baseUrl?: string; enabled?: boolean; accountStrategy?: string },
+  body: { apiKey?: string; baseUrl?: string; enabled?: boolean; accountStrategy?: string; customHeaders?: Record<string, string> },
 ) {
   return request<Provider>(`/api/providers/${slug}`, {
     method: "PUT",
@@ -200,6 +202,13 @@ export function deleteAccount(slug: string, id: string) {
 
 export function startDeviceLogin(slug: string, clientId: string) {
   return request<{ userCode: string; verificationUri: string; interval: number }>(`/api/providers/${slug}/oauth/device`, {
+    method: "POST",
+    body: JSON.stringify({ clientId }),
+  })
+}
+
+export function startBrowserLogin(slug: string, clientId: string) {
+  return request<{ url: string; state: string }>(`/api/providers/${slug}/oauth/start`, {
     method: "POST",
     body: JSON.stringify({ clientId }),
   })

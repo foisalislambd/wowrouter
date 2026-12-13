@@ -25,6 +25,13 @@ The panel is for you. The base URL is for Cursor and scripts.
 | `wowrouter status` | Print the URLs if it is running, or say it is not |
 | `wowrouter stop` | Shut the local router down |
 | `wowrouter --help` | Print the short command list |
+| `wowrouter health` | Print the process health check. The router must already be running |
+| `wowrouter models --key KEY` | List models the router key can call |
+| `wowrouter providers` | Print provider slug, protocol, and on/off |
+| `wowrouter chat --key KEY --model auto --message "hi"` | One chat call |
+| `wowrouter embeddings --key KEY --model MODEL --message "text"` | One embeddings call |
+| `wowrouter strategies` | Print combo strategy names |
+| `wowrouter compression --message "text" --mode headroom` | Local compression preview. It does not call a model |
 
 You can combine flags:
 

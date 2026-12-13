@@ -14,6 +14,10 @@ function parseArgs(argv) {
     open: true,
     detach: false,
     help: false,
+    key: "",
+    model: "auto",
+    message: "",
+    mode: "headroom",
   };
   const args = argv.slice();
   if (args[0] && !args[0].startsWith("-")) out.command = args.shift();
@@ -24,9 +28,14 @@ function parseArgs(argv) {
     else if (arg === "--detach") out.detach = true;
     else if (arg === "--addr") out.addr = args[(i += 1)] || "";
     else if (arg === "--data") out.data = args[(i += 1)] || "";
+    else if (arg === "--key") out.key = args[(i += 1)] || "";
+    else if (arg === "--model") out.model = args[(i += 1)] || "";
+    else if (arg === "--message") out.message = args[(i += 1)] || "";
+    else if (arg === "--mode") out.mode = args[(i += 1)] || "";
     else throw new Error(`Unknown argument: ${arg}`);
   }
-  if (!["start", "stop", "status"].includes(out.command)) throw new Error(`Unknown command: ${out.command}`);
+  const commands = ["start", "stop", "status", "health", "models", "providers", "chat", "strategies", "compression", "embeddings"];
+  if (!commands.includes(out.command)) throw new Error(`Unknown command: ${out.command}`);
   if (!out.addr || out.addr.startsWith("-")) throw new Error("--addr needs a host:port value");
   if (out.data.startsWith("-")) throw new Error("--data needs a directory");
   return out;
@@ -84,8 +93,16 @@ function help() {
   wowrouter --no-open      Start without opening the browser
   wowrouter --addr HOST:PORT
   wowrouter --data DIR
+  wowrouter health
+  wowrouter models --key ROUTER_KEY
+  wowrouter providers
+  wowrouter chat --key ROUTER_KEY --model auto --message "hello"
+  wowrouter embeddings --key ROUTER_KEY --model MODEL --message "text"
+  wowrouter strategies
+  wowrouter compression --message "long text" --mode headroom
 
-Cursor and other OpenAI clients use the printed base URL.`);
+Cursor and other OpenAI clients use the printed base URL.
+Web-login providers are hidden: calling a site's signed-in page from this router can violate that site's terms.`);
 }
 
 async function stop(addr) {
@@ -180,7 +197,59 @@ async function main(argv) {
     await stop(opts.addr);
     return;
   }
+  if (opts.command !== "start") {
+    await clientCommand(opts);
+    return;
+  }
   await start(opts);
+}
+
+async function clientCommand(opts) {
+  const base = `http://${opts.addr}`;
+  if (opts.command === "strategies") {
+    console.log(["priority", "round-robin", "weighted", "cost", "cost-optimized", "least-used", "fill-first", "headroom", "reset-window", "reset-aware", "expiry-first", "quota-weighted", "quota-share", "p2c", "random", "strict-random", "context-optimized", "context-relay", "cache-optimized", "lkgp", "latency"].join("\n"));
+    return;
+  }
+  if (opts.command === "compression") {
+    const text = opts.message || "";
+    const squeezed = text.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+    console.log(opts.mode === "light" ? squeezed : squeezed.slice(0, 2400));
+    return;
+  }
+  if (!(await probe(opts.addr))) throw new Error("WowRouter is not running.");
+  const headers = { "Content-Type": "application/json" };
+  if (opts.key) headers.Authorization = `Bearer ${opts.key}`;
+  if (opts.command === "health") {
+    const res = await fetch(`${base}/health`);
+    console.log(await res.text());
+    return;
+  }
+  if (opts.command === "providers") {
+    const res = await fetch(`${base}/api/providers?limit=20`);
+    if (!res.ok) throw new Error(`providers failed (${res.status})`);
+    const body = await res.json();
+    for (const item of body.providers || []) console.log(`${item.slug}\t${item.protocol}\t${item.enabled ? "on" : "off"}`);
+    return;
+  }
+  if (opts.command === "models") {
+    const res = await fetch(`${base}/v1/models`, { headers });
+    if (!res.ok) throw new Error(`models failed (${res.status})`);
+    const body = await res.json();
+    for (const item of body.data || []) console.log(item.id);
+    return;
+  }
+  if (opts.command === "chat" || opts.command === "embeddings") {
+    if (!opts.key) throw new Error("--key needs a router key");
+    if (!opts.message) throw new Error("--message needs text");
+    const path = opts.command === "chat" ? "/v1/chat/completions" : "/v1/embeddings";
+    const payload = opts.command === "chat"
+      ? { model: opts.model, messages: [{ role: "user", content: opts.message }] }
+      : { model: opts.model, input: opts.message };
+    const res = await fetch(`${base}${path}`, { method: "POST", headers, body: JSON.stringify(payload) });
+    const text = await res.text();
+    if (!res.ok) throw new Error(text);
+    console.log(text);
+  }
 }
 
 if (require.main === module) {

@@ -235,7 +235,7 @@ export default function SettingsPage() {
                 <option value="light">Light — squeeze spaces</option>
                 <option value="caveman">Caveman — drop filler words</option>
                 <option value="dedup">Dedup — drop repeated lines</option>
-                <option value="headroom">Headroom — keep the first 4000 characters</option>
+                <option value="headroom">Headroom — keep code, the ends, and the most specific sentences</option>
                 <option value="rtk">RTK — drop shell prompt lines</option>
                 <option value="terse">Terse</option>
                 <option value="ultra">Ultra</option>
