@@ -48,7 +48,7 @@ func For(slug string) Wire {
 	if UsesSessionCookie(slug) {
 		wire.Auth = "cookie"
 	}
-	if xAPIKey[slug] {
+	if xAPIKey[slug] || listGapXAPIKey[slug] {
 		wire.Auth = "x-api-key"
 	}
 	if reason, hide := unofficialWeb[slug]; hide {
@@ -156,5 +156,5 @@ var unofficialWeb = map[string]string{
 var xAPIKey = map[string]bool{
 	"agentrouter": true, "bailian-coding-plan": true, "pioneer": true,
 	"tabitoken": true, "uc-direct": true, "kimi-coding-apikey": true,
-	"scaledown": true,
+	"scaledown": true, "wayscloud": true, "gcore": true,
 }

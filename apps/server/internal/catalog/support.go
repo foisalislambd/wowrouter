@@ -181,6 +181,13 @@ func supportNotes() map[string]supportNote {
 			Summary:     "Kimi Code uses the Anthropic messages API at https://api.kimi.com/coding/v1. Device sign-in needs KIMI_CODING_OAUTH_CLIENT_ID, or paste a token. WowRouter does not ship Kimi's client id.",
 			Models:      []Model{chat("kimi-for-coding", "Kimi for coding")},
 		},
+		"infinity": {
+			Protocol:    ProtocolEmbedding,
+			BaseURL:     "http://localhost:7997/v1",
+			KeyOptional: true,
+			Summary:     "Local Infinity embeddings server. No key unless that server asks for one. Embeddings are sent to http://localhost:7997/v1/embeddings. Change the base URL if you run it on another port.",
+			Models:      []Model{{UpstreamID: "embed", DisplayName: "embed", Kind: KindEmbedding, Description: "Infinity embedding model"}},
+		},
 		"github-copilot": {
 			Protocol:    ProtocolOpenAIChat,
 			KeyOptional: true,
