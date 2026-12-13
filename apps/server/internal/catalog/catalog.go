@@ -120,7 +120,7 @@ func mergeExtra(providers []Provider) []Provider {
 	for _, provider := range providers {
 		seen[provider.Slug] = true
 	}
-	for _, provider := range append(extraProviders(), missingProviders()...) {
+	for _, provider := range append(append(extraProviders(), missingProviders()...), listGapProviders()...) {
 		if seen[provider.Slug] {
 			continue
 		}

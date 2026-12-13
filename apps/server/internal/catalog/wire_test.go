@@ -94,4 +94,8 @@ func TestMigrateMovedBases(t *testing.T) {
 	if !ok || next != "https://api.twigpine.com/v1" {
 		t.Fatalf("%s %v", next, ok)
 	}
+	next, ok = MigrateBase("gcore", "https://model-<deployment>-<project>-<account>.ai.gcore.dev/v1")
+	if !ok || next != "" {
+		t.Fatalf("gcore template should clear, got %q %v", next, ok)
+	}
 }

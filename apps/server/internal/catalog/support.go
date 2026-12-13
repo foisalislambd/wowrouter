@@ -6,6 +6,7 @@ type supportNote struct {
 	Protocol    string
 	BaseURL     string
 	StaleBase   string
+	ClearBase   bool
 	Summary     string
 	KeyOptional bool
 	Models      []Model
@@ -19,7 +20,9 @@ func applySupport(providers []Provider) []Provider {
 			continue
 		}
 		providers[i].Protocol = note.Protocol
-		if note.BaseURL != "" {
+		if note.ClearBase {
+			providers[i].DefaultBaseURL = ""
+		} else if note.BaseURL != "" {
 			providers[i].DefaultBaseURL = note.BaseURL
 		}
 		if note.Summary != "" {
@@ -38,13 +41,16 @@ func applySupport(providers []Provider) []Provider {
 // MigrateBase returns the base URL that should replace a known stale default.
 func MigrateBase(slug, current string) (string, bool) {
 	note, ok := supportNotes()[slug]
-	if !ok || note.BaseURL == "" || note.StaleBase == "" {
+	if !ok || note.StaleBase == "" || current != note.StaleBase {
 		return "", false
 	}
-	if current == note.StaleBase {
-		return note.BaseURL, true
+	if note.ClearBase {
+		return "", true
 	}
-	return "", false
+	if note.BaseURL == "" {
+		return "", false
+	}
+	return note.BaseURL, true
 }
 
 func supportNotes() map[string]supportNote {
@@ -180,6 +186,19 @@ func supportNotes() map[string]supportNote {
 			KeyOptional: true,
 			Summary:     "Kimi Code uses the Anthropic messages API at https://api.kimi.com/coding/v1. Device sign-in needs KIMI_CODING_OAUTH_CLIENT_ID, or paste a token. WowRouter does not ship Kimi's client id.",
 			Models:      []Model{chat("kimi-for-coding", "Kimi for coding")},
+		},
+		"infinity": {
+			Protocol:    ProtocolEmbedding,
+			BaseURL:     "http://localhost:7997/v1",
+			KeyOptional: true,
+			Summary:     "Local Infinity embeddings server. No key unless that server asks for one. Embeddings are sent to http://localhost:7997/v1/embeddings. Change the base URL if you run it on another port.",
+			Models:      []Model{{UpstreamID: "embed", DisplayName: "embed", Kind: KindEmbedding, Description: "Infinity embedding model"}},
+		},
+		"gcore": {
+			Protocol:  ProtocolOpenAIChat,
+			ClearBase: true,
+			StaleBase: "https://model-<deployment>-<project>-<account>.ai.gcore.dev/v1",
+			Summary:   "Copy the deployment host from the Gcore console and paste it in Deployment host. It looks like https://model-DEPLOYMENT-PROJECT-ACCOUNT.ai.gcore.dev/v1. WowRouter does not ship a default host. When auth is on, the key is sent as x-api-key.",
 		},
 		"github-copilot": {
 			Protocol:    ProtocolOpenAIChat,

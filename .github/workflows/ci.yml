@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Go tests
+        run: go test ./apps/server/...
+
+      - name: CLI tests
+        run: node --test packages/cli/bin/wowrouter.test.js scripts/publish_npm.test.mjs
+
+      - name: Panel build
+        run: |
+          npm ci
+          npm run build:panel
