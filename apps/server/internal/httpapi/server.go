@@ -15,6 +15,7 @@ import (
 
 	"airoute/server/internal/catalog"
 	"airoute/server/internal/provider/openai"
+	"airoute/server/internal/resilience"
 	"airoute/server/internal/sse"
 	"airoute/server/internal/store"
 )
@@ -35,6 +36,7 @@ type Server struct {
 	consoleLog    []string
 	rpmMu         sync.Mutex
 	rpmHits       map[string][]time.Time
+	breakers      *resilience.Breaker
 }
 
 // Store is the persistence surface the HTTP layer needs.
@@ -73,6 +75,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/providers/{slug}/test", s.testProvider)
 	mux.HandleFunc("POST /api/providers/{slug}/oauth/device", s.oauthDevice)
 	mux.HandleFunc("POST /api/providers/{slug}/oauth/poll", s.oauthPoll)
+	mux.HandleFunc("POST /api/providers/{slug}/oauth/start", s.oauthPKCE)
+	mux.HandleFunc("GET /oauth/callback", s.oauthCallback)
+	mux.HandleFunc("POST /v1/embeddings", s.gatewayEmbeddings)
+	mux.HandleFunc("POST /v1/audio/transcriptions", s.gatewayAudio)
+	mux.HandleFunc("POST /v1/audio/speech", s.gatewaySpeech)
+	mux.HandleFunc("POST /v1/rerank", s.gatewayRerank)
 	mux.HandleFunc("POST /api/providers/{slug}/models/load", s.loadProviderModels)
 	mux.HandleFunc("GET /api/providers/{slug}/models", s.listModels)
 	mux.HandleFunc("PUT /api/providers/{slug}/models/{model...}", s.setModelActive)
@@ -210,10 +218,11 @@ func (s *Server) updateProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		APIKey          *string `json:"apiKey"`
-		BaseURL         *string `json:"baseUrl"`
-		Enabled         *bool   `json:"enabled"`
-		AccountStrategy *string `json:"accountStrategy"`
+		APIKey          *string            `json:"apiKey"`
+		BaseURL         *string            `json:"baseUrl"`
+		Enabled         *bool              `json:"enabled"`
+		AccountStrategy *string            `json:"accountStrategy"`
+		CustomHeaders   *map[string]string `json:"customHeaders"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON body")
@@ -230,6 +239,7 @@ func (s *Server) updateProvider(w http.ResponseWriter, r *http.Request) {
 		BaseURL:         body.BaseURL,
 		Enabled:         body.Enabled,
 		AccountStrategy: body.AccountStrategy,
+		CustomHeaders:   body.CustomHeaders,
 	})
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, err.Error())
@@ -587,42 +597,17 @@ func (s *Server) proxyChat(w http.ResponseWriter, r *http.Request, source, keyID
 
 func (s *Server) finishOpenAI(w http.ResponseWriter, r *http.Request, source, keyID string, route store.Route, body []byte, started time.Time, retry bool) bool {
 	stampDecision(w, r, route, 0, 0)
-	upstreamBody, stream, err := openai.RewriteChatModel(body, route.Model.UpstreamID)
+	endpoint, upstreamBody, header, stream, responsesAPI, err := s.prepareOpenAI(r.Context(), route, body)
 	if err != nil {
+		if retry {
+			_ = s.addRouteLog(r, store.LogInput{
+				Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
+				StatusCode: http.StatusBadRequest, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: err.Error(),
+			})
+			return false
+		}
 		s.failChat(w, source, keyID, route.Model.ID, http.StatusBadRequest, "invalid_request_error", "invalid_body", err.Error(), started)
 		return true
-	}
-
-	path := "/chat/completions"
-	responsesAPI := false
-	if route.Model.ProviderSlug == "opencode" && openai.OpencodeFree(route.Model.UpstreamID) {
-		upstreamBody, path, err = openai.PrepareOpencode(upstreamBody, route.Model.UpstreamID)
-		if err != nil {
-			if retry {
-				_ = s.addRouteLog(r, store.LogInput{
-					Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
-					StatusCode: http.StatusBadRequest, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: err.Error(),
-				})
-				return false
-			}
-			s.failChat(w, source, keyID, route.Model.ID, http.StatusBadRequest, "invalid_request_error", "invalid_body", err.Error(), started)
-			return true
-		}
-		responsesAPI = path == "/responses"
-		stream = true
-	}
-
-	endpoint := strings.TrimRight(route.BaseURL, "/") + path
-	header := http.Header{}
-	if route.Model.ProviderSlug == "opencode" && openai.OpencodeFree(route.Model.UpstreamID) {
-		for key, value := range openai.OpencodeHeaders(route.APIKey) {
-			header.Set(key, value)
-		}
-	} else {
-		endpoint = strings.TrimRight(route.BaseURL, "/") + "/chat/completions"
-		openai.ApplyCredential(header, route.APIKey, catalog.UsesSessionCookie(route.Model.ProviderSlug))
-		header.Set("Content-Type", "application/json")
-		header.Set("Accept", "application/json, text/event-stream")
 	}
 	request := providerRequest(http.MethodPost, endpoint, header, upstreamBody)
 	resp, err := s.OpenAI.Send(r.Context(), http.MethodPost, endpoint, upstreamBody, header)
@@ -631,6 +616,7 @@ func (s *Server) finishOpenAI(w http.ResponseWriter, r *http.Request, source, ke
 			Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
 			StatusCode: http.StatusBadGateway, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: err.Error(), Request: string(request),
 		})
+		s.observe(route, 0, true)
 		if retry {
 			return false
 		}

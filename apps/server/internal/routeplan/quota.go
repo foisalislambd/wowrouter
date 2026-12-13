@@ -26,7 +26,7 @@ func OrderWindows(strategy string, n int, windows []Window, now time.Time) ([]in
 			}
 			return hi > hj
 		}), nil
-	case StrategyResetWindow:
+	case StrategyResetWindow, StrategyResetAware, StrategyExpiryFirst:
 		if !anyReset(windows, n) {
 			return rotate(n, 0), nil
 		}

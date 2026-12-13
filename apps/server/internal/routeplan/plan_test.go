@@ -99,6 +99,36 @@ func TestAutoProfile(t *testing.T) {
 	}
 }
 
+func TestAddedStrategies(t *testing.T) {
+	items := []Choice{
+		{Used: 10, Errors: 4, Latency: 800, Context: 8000},
+		{Used: 2, Errors: 0, Latency: 100, Context: 128000},
+		{Used: 3, Errors: 1, Latency: 400, Context: 32000},
+	}
+	context, err := OrderChoices(StrategyContext, items, 0)
+	if err != nil || context[0] != 1 {
+		t.Fatalf("%v %v", context, err)
+	}
+	lkgp, err := OrderChoices(StrategyLKGP, items, 0)
+	if err != nil || lkgp[0] != 1 {
+		t.Fatalf("%v %v", lkgp, err)
+	}
+	fast, err := OrderChoices(StrategyLatency, items, 0)
+	if err != nil || fast[0] != 1 {
+		t.Fatalf("%v %v", fast, err)
+	}
+	random, err := OrderChoices(StrategyRandom, items, 1)
+	if err != nil || random[0] != 1 {
+		t.Fatalf("%v %v", random, err)
+	}
+	if _, err := NormalizeStrategy(StrategyP2C); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NormalizeStrategy("fusion"); err == nil {
+		t.Fatal("fusion stays deferred")
+	}
+}
+
 func ids(items []Candidate) []string {
 	out := make([]string, len(items))
 	for i, item := range items {

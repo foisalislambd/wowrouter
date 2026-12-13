@@ -66,7 +66,11 @@ func GitLab(base, token string, body []byte) Prepared {
 
 // Bedrock signs an OpenAI chat body for the Bedrock runtime.
 func Bedrock(base, secret string, body []byte) (Prepared, error) {
-	parsed, err := url.Parse(strings.TrimRight(base, "/") + "/chat/completions")
+	endpoint := strings.TrimRight(base, "/")
+	if !strings.HasSuffix(endpoint, "/chat/completions") {
+		endpoint += "/chat/completions"
+	}
+	parsed, err := url.Parse(endpoint)
 	if err != nil {
 		return Prepared{}, err
 	}

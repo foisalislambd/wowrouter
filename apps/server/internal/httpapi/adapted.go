@@ -17,6 +17,13 @@ import (
 )
 
 func (s *Server) dispatchChat(w http.ResponseWriter, r *http.Request, source, keyID string, route store.Route, body []byte, started time.Time, retry bool) bool {
+	if open, reason := s.gates().Open(route.Model.ProviderSlug, route.Model.ID, time.Now()); open {
+		if retry {
+			return false
+		}
+		s.failChat(w, source, keyID, route.Model.ID, http.StatusServiceUnavailable, "server_error", "circuit_open", reason, started)
+		return true
+	}
 	switch route.Protocol {
 	case catalog.ProtocolAnthropic, catalog.ProtocolGemini:
 		return s.proxyNativeChat(w, r, source, keyID, route, body, started, retry)

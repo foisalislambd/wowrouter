@@ -1,12 +1,30 @@
 package assist
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLightKeepsNewlinesAndTools(t *testing.T) {
 	in := []byte(`{"model":"auto","messages":[{"role":"user","content":"a   b\n\nc"},{"role":"assistant","content":[{"type":"text","text":"keep"}]}]}`)
 	out := Light(in)
 	if !bytesContains(out, "a b") || !bytesContains(out, "keep") {
 		t.Fatalf("out = %s", out)
+	}
+}
+
+func TestHeadroomKeepsCodeAndCollapsesRepeats(t *testing.T) {
+	var logs string
+	for i := 0; i < 12; i++ {
+		logs += "ERROR connection reset while dialing upstream\n"
+	}
+	in := "Intro stays here.\n" + logs + "\n```go\nfunc Keep() {}\n```\nClosing sentence stays."
+	out := Rewrite(in, "headroom")
+	if !bytesContains([]byte(out), "func Keep") || !bytesContains([]byte(out), "Intro stays") || !bytesContains([]byte(out), "Closing sentence") {
+		t.Fatalf("out = %s", out)
+	}
+	if strings.Count(out, "connection reset") > 2 {
+		t.Fatalf("repeated log kept too often\n%s", out)
 	}
 }
 

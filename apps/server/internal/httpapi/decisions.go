@@ -89,7 +89,7 @@ func (s *Server) proxyDecision(w http.ResponseWriter, r *http.Request, source, k
 			s.failChat(w, source, keyID, route.Model.ID, http.StatusBadRequest, "invalid_request_error", "invalid_body", err.Error(), started)
 			return true
 		}
-		endpoint = strings.TrimRight(route.BaseURL, "/") + "/chat/completions"
+		endpoint = catalog.ChatURL(route.BaseURL, "/chat/completions")
 	} else {
 		payload = upstreamBody
 		endpoint = systemOneEndpoint(route.BaseURL, route.Model.ProviderSlug)

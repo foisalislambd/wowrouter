@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -29,23 +30,25 @@ type Store struct {
 }
 
 type Provider struct {
-	Slug            string `json:"slug"`
-	DisplayName     string `json:"displayName"`
-	Protocol        string `json:"protocol"`
-	BaseURL         string `json:"baseUrl"`
-	DocsURL         string `json:"docsUrl"`
-	Summary         string `json:"summary"`
-	Category        string `json:"category"`
-	Free            bool   `json:"free"`
-	KeyOptional     bool   `json:"keyOptional"`
-	HasAPIKey       bool   `json:"hasApiKey"`
-	APIKeyHint      string `json:"apiKeyHint"`
-	Enabled         bool   `json:"enabled"`
-	AccountStrategy string `json:"accountStrategy"`
-	AccountCount    int    `json:"accountCount"`
-	ActiveModels    int    `json:"activeModels"`
-	TotalModels     int    `json:"totalModels"`
-	UpdatedAt       string `json:"updatedAt"`
+	Slug            string            `json:"slug"`
+	DisplayName     string            `json:"displayName"`
+	Protocol        string            `json:"protocol"`
+	BaseURL         string            `json:"baseUrl"`
+	DocsURL         string            `json:"docsUrl"`
+	Summary         string            `json:"summary"`
+	Category        string            `json:"category"`
+	Free            bool              `json:"free"`
+	KeyOptional     bool              `json:"keyOptional"`
+	HasAPIKey       bool              `json:"hasApiKey"`
+	APIKeyHint      string            `json:"apiKeyHint"`
+	Enabled         bool              `json:"enabled"`
+	AccountStrategy string            `json:"accountStrategy"`
+	AccountCount    int               `json:"accountCount"`
+	CustomHeaders   map[string]string `json:"customHeaders,omitempty"`
+	OAuthFlow       string            `json:"oauthFlow,omitempty"`
+	ActiveModels    int               `json:"activeModels"`
+	TotalModels     int               `json:"totalModels"`
+	UpdatedAt       string            `json:"updatedAt"`
 }
 
 type Model struct {
@@ -67,13 +70,14 @@ type Model struct {
 }
 
 type Route struct {
-	Model       Model
-	Protocol    string
-	BaseURL     string
-	APIKey      string
-	AccountID   string
-	AccountName string
-	ProviderOn  bool
+	Model         Model
+	Protocol      string
+	BaseURL       string
+	APIKey        string
+	AccountID     string
+	AccountName   string
+	ProviderOn    bool
+	CustomHeaders map[string]string
 }
 
 type RouterKey struct {
@@ -266,6 +270,10 @@ CREATE TABLE IF NOT EXISTS fallback_steps (
 		return err
 	}
 	_, err = s.db.Exec(`ALTER TABLE providers ADD COLUMN account_strategy TEXT NOT NULL DEFAULT 'fill-first'`)
+	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
+	}
+	_, err = s.db.Exec(`ALTER TABLE providers ADD COLUMN custom_headers TEXT NOT NULL DEFAULT ''`)
 	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
 		return err
 	}
@@ -761,6 +769,7 @@ type ProviderUpdate struct {
 	BaseURL         *string
 	Enabled         *bool
 	AccountStrategy *string
+	CustomHeaders   *map[string]string
 }
 
 func (s *Store) UpdateProvider(slug string, update ProviderUpdate) (Provider, error) {
@@ -815,7 +824,22 @@ func (s *Store) UpdateProvider(slug string, update ProviderUpdate) (Provider, er
 		}
 		return Provider{}, errors.New("add an API key before enabling this provider")
 	}
-	if err = s.writeProviderSettings(slug, baseURL, enabled, strategy); err != nil {
+	headersJSON := current.headersJSON()
+	if update.CustomHeaders != nil {
+		cleaned, err := cleanHeaders(*update.CustomHeaders)
+		if err != nil {
+			return Provider{}, err
+		}
+		raw, err := json.Marshal(cleaned)
+		if err != nil {
+			return Provider{}, err
+		}
+		headersJSON = string(raw)
+		if headersJSON == "null" || headersJSON == "{}" {
+			headersJSON = ""
+		}
+	}
+	if err = s.writeProviderSettings(slug, baseURL, enabled, strategy, headersJSON); err != nil {
 		return Provider{}, err
 	}
 	return s.GetProvider(slug)
@@ -1080,26 +1104,26 @@ func (s *Store) ResolveRoute(modelRef string) (Route, error) {
 		row = s.db.QueryRow(`
 SELECT m.id, m.provider_slug, m.upstream_id, m.display_name, m.description, m.context_window, m.max_output_tokens,
        m.input_usd_per_million, m.output_usd_per_million, m.knowledge_cutoff, m.reasoning, m.kind, m.inputs, m.outputs, m.active,
-       p.protocol, p.base_url, p.api_key_cipher, p.enabled
+       p.protocol, p.base_url, p.api_key_cipher, p.enabled, COALESCE(p.custom_headers, '')
 FROM models m JOIN providers p ON p.slug = m.provider_slug
 WHERE m.id = ?`, modelRef)
 	} else {
 		row = s.db.QueryRow(`
 SELECT m.id, m.provider_slug, m.upstream_id, m.display_name, m.description, m.context_window, m.max_output_tokens,
        m.input_usd_per_million, m.output_usd_per_million, m.knowledge_cutoff, m.reasoning, m.kind, m.inputs, m.outputs, m.active,
-       p.protocol, p.base_url, p.api_key_cipher, p.enabled
+       p.protocol, p.base_url, p.api_key_cipher, p.enabled, COALESCE(p.custom_headers, '')
 FROM models m JOIN providers p ON p.slug = m.provider_slug
 WHERE m.upstream_id = ?`, modelRef)
 	}
 
 	var route Route
 	var reasoning, active, enabled int
-	var cipher string
+	var cipher, headerJSON string
 	err := row.Scan(
 		&route.Model.ID, &route.Model.ProviderSlug, &route.Model.UpstreamID, &route.Model.DisplayName,
 		&route.Model.Description, &route.Model.ContextWindow, &route.Model.MaxOutputTokens,
 		&route.Model.InputUSDPerMillion, &route.Model.OutputUSDPerMillion, &route.Model.KnowledgeCutoff,
-		&reasoning, &route.Model.Kind, &route.Model.Inputs, &route.Model.Outputs, &active, &route.Protocol, &route.BaseURL, &cipher, &enabled,
+		&reasoning, &route.Model.Kind, &route.Model.Inputs, &route.Model.Outputs, &active, &route.Protocol, &route.BaseURL, &cipher, &enabled, &headerJSON,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Route{}, ErrNotFound
@@ -1108,6 +1132,7 @@ WHERE m.upstream_id = ?`, modelRef)
 		return Route{}, err
 	}
 	route.Model.Reasoning = reasoning == 1
+	route.CustomHeaders = decodeHeaders(headerJSON)
 	route.Model.Active = active == 1
 	route.ProviderOn = enabled == 1
 	route.APIKey, err = secret.Open(s.key, cipher)
@@ -1323,14 +1348,15 @@ p.enabled, p.updated_at,
 (SELECT COUNT(*) FROM models m WHERE m.provider_slug = p.slug),
 (SELECT COUNT(*) FROM models m WHERE m.provider_slug = p.slug AND m.active = 1),
 COALESCE(p.account_strategy, 'fill-first'),
-(SELECT COUNT(*) FROM provider_accounts a WHERE a.provider_slug = p.slug)`
+(SELECT COUNT(*) FROM provider_accounts a WHERE a.provider_slug = p.slug),
+COALESCE(p.custom_headers, '')`
 
 func scanProvider(row scanner) (Provider, error) {
 	var item Provider
-	var cipher string
+	var cipher, headerJSON string
 	var enabled int
 	err := row.Scan(&item.Slug, &item.DisplayName, &item.Protocol, &item.BaseURL, &cipher, &item.APIKeyHint,
-		&enabled, &item.UpdatedAt, &item.TotalModels, &item.ActiveModels, &item.AccountStrategy, &item.AccountCount)
+		&enabled, &item.UpdatedAt, &item.TotalModels, &item.ActiveModels, &item.AccountStrategy, &item.AccountCount, &headerJSON)
 	if err != nil {
 		return Provider{}, err
 	}
@@ -1347,6 +1373,10 @@ func scanProvider(row scanner) (Provider, error) {
 	}
 	item.HasAPIKey = cipher != ""
 	item.Enabled = enabled == 1
+	item.CustomHeaders = decodeHeaders(headerJSON)
+	if spec, ok := catalog.OAuth(item.Slug); ok {
+		item.OAuthFlow = spec.Flow
+	}
 	return item, nil
 }
 

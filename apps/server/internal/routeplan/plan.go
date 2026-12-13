@@ -8,17 +8,28 @@ import (
 )
 
 const (
-	StrategyPriority   = "priority"
-	StrategyRoundRobin = "round-robin"
-	StrategyWeighted   = "weighted"
-	StrategyCost       = "cost"
-	StrategyLeastUsed      = "least-used"
-	StrategyFillFirst      = "fill-first"
-	StrategyHeadroom       = "headroom"
-	StrategyResetWindow    = "reset-window"
-	StrategyQuotaWeighted  = "quota-weighted"
-	StrategyQuotaShare     = "quota-share"
-	StrategyDirect         = "direct"
+	StrategyPriority      = "priority"
+	StrategyRoundRobin    = "round-robin"
+	StrategyWeighted      = "weighted"
+	StrategyCost          = "cost"
+	StrategyLeastUsed     = "least-used"
+	StrategyFillFirst     = "fill-first"
+	StrategyHeadroom      = "headroom"
+	StrategyResetWindow   = "reset-window"
+	StrategyQuotaWeighted = "quota-weighted"
+	StrategyQuotaShare    = "quota-share"
+	StrategyDirect        = "direct"
+	StrategyP2C           = "p2c"
+	StrategyRandom        = "random"
+	StrategyStrictRandom  = "strict-random"
+	StrategyCostOptimized = "cost-optimized"
+	StrategyResetAware    = "reset-aware"
+	StrategyExpiryFirst   = "expiry-first"
+	StrategyContext       = "context-optimized"
+	StrategyContextRelay  = "context-relay"
+	StrategyCache         = "cache-optimized"
+	StrategyLKGP          = "lkgp"
+	StrategyLatency       = "latency"
 )
 
 // Window is what we know about one target's quota. Remaining -1 means the provider did not say.
@@ -64,7 +75,9 @@ func NormalizeStrategy(value string) (string, error) {
 	case "", StrategyPriority:
 		return StrategyPriority, nil
 	case StrategyRoundRobin, StrategyWeighted, StrategyCost, StrategyLeastUsed,
-		StrategyFillFirst, StrategyHeadroom, StrategyResetWindow, StrategyQuotaWeighted, StrategyQuotaShare:
+		StrategyFillFirst, StrategyHeadroom, StrategyResetWindow, StrategyQuotaWeighted, StrategyQuotaShare,
+		StrategyP2C, StrategyRandom, StrategyStrictRandom, StrategyCostOptimized, StrategyResetAware,
+		StrategyExpiryFirst, StrategyContext, StrategyContextRelay, StrategyCache, StrategyLKGP, StrategyLatency:
 		return strings.ToLower(strings.TrimSpace(value)), nil
 	default:
 		return "", errStrategy
@@ -259,6 +272,110 @@ func costAt(costs []float64, i int) float64 {
 		return 0
 	}
 	return costs[i]
+}
+
+// Choice is one combo target with the stats a strategy can see.
+type Choice struct {
+	Used    int
+	Errors  int
+	Latency int
+	Context int
+}
+
+// OrderChoices orders targets for the strategies that read latency, errors, or context.
+func OrderChoices(strategy string, items []Choice, roll int) ([]int, error) {
+	n := len(items)
+	name, err := NormalizeStrategy(strategy)
+	if err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, nil
+	}
+	switch name {
+	case StrategyRandom:
+		return rotate(n, roll), nil
+	case StrategyStrictRandom:
+		return shuffle(n, roll), nil
+	case StrategyP2C:
+		return powerOfTwo(n, roll, func(i int) int {
+			if items[i].Latency > 0 {
+				return items[i].Latency
+			}
+			return items[i].Used + 1
+		}), nil
+	case StrategyContext:
+		return sortBy(n, func(i, j int) bool {
+			if items[i].Context == items[j].Context {
+				return i < j
+			}
+			return items[i].Context > items[j].Context
+		}), nil
+	case StrategyContextRelay:
+		return rotate(n, 0), nil
+	case StrategyCache, StrategyLatency:
+		return sortBy(n, func(i, j int) bool {
+			li, lj := latencyAt(items, i), latencyAt(items, j)
+			if li == lj {
+				return i < j
+			}
+			return li < lj
+		}), nil
+	case StrategyLKGP:
+		return sortBy(n, func(i, j int) bool {
+			if items[i].Errors == items[j].Errors {
+				if items[i].Used == items[j].Used {
+					return i < j
+				}
+				return items[i].Used < items[j].Used
+			}
+			return items[i].Errors < items[j].Errors
+		}), nil
+	default:
+		return rotate(n, 0), nil
+	}
+}
+
+func latencyAt(items []Choice, i int) int {
+	if items[i].Latency <= 0 {
+		return 1 << 30
+	}
+	return items[i].Latency
+}
+
+func powerOfTwo(n, roll int, score func(int) int) []int {
+	if n == 1 {
+		return []int{0}
+	}
+	if roll < 0 {
+		roll = -roll
+	}
+	first := roll % n
+	second := (roll/n + 1) % n
+	if second == first {
+		second = (first + 1) % n
+	}
+	start := first
+	if score(second) < score(first) {
+		start = second
+	}
+	return rotate(n, start)
+}
+
+func shuffle(n, seed int) []int {
+	out := rotate(n, 0)
+	if seed < 0 {
+		seed = -seed
+	}
+	for i := n - 1; i > 0; i-- {
+		seed = seed*1103515245 + 12345
+		j := seed % (i + 1)
+		if j < 0 {
+			j += i + 1
+		}
+		out[i], out[j] = out[j], out[i]
+	}
+	return out
 }
 
 func countAt(counts []int, i int) int {

@@ -129,7 +129,7 @@ func (s *Server) writeTranslatedRoute(w http.ResponseWriter, r *http.Request, ke
 	if route.Protocol != catalog.ProtocolOpenAIChat {
 		return s.bufferTranslated(w, r, keyID, format, chatBody, route, stream, more, started)
 	}
-	upstream, _, err := openai.RewriteChatModel(chatBody, route.Model.UpstreamID)
+	endpoint, upstream, header, _, _, err := s.prepareOpenAI(r.Context(), route, chatBody)
 	if err != nil {
 		if more {
 			return false
@@ -137,11 +137,6 @@ func (s *Server) writeTranslatedRoute(w http.ResponseWriter, r *http.Request, ke
 		s.failChat(w, "gateway", keyID, route.Model.ID, http.StatusBadRequest, "invalid_request_error", "invalid_body", err.Error(), started)
 		return true
 	}
-	header := http.Header{}
-	openai.ApplyCredential(header, route.APIKey, catalog.UsesSessionCookie(route.Model.ProviderSlug))
-	header.Set("Content-Type", "application/json")
-	header.Set("Accept", "application/json, text/event-stream")
-	endpoint := strings.TrimRight(route.BaseURL, "/") + "/chat/completions"
 	resp, err := s.OpenAI.Send(r.Context(), http.MethodPost, endpoint, upstream, header)
 	if err != nil {
 		_ = s.addRouteLog(r, store.LogInput{Source: "gateway", RouterKeyID: keyID, ModelID: route.Model.ID, StatusCode: http.StatusBadGateway, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: err.Error()})
@@ -197,6 +192,7 @@ func (s *Server) writeTranslatedRoute(w http.ResponseWriter, r *http.Request, ke
 }
 
 func (s *Server) passAnthropic(w http.ResponseWriter, r *http.Request, keyID string, raw []byte, route store.Route, stream, more bool, started time.Time) bool {
+	raw = s.decorateAnthropic(r, raw)
 	upstream, err := rewriteAnthropicModel(raw, route.Model.UpstreamID)
 	if err != nil {
 		if more {
@@ -208,6 +204,12 @@ func (s *Server) passAnthropic(w http.ResponseWriter, r *http.Request, keyID str
 	header := http.Header{}
 	header.Set("Content-Type", "application/json")
 	header.Set("anthropic-version", "2023-06-01")
+	if claudeOAuth(route.APIKey) {
+		header.Set("anthropic-beta", "claude-code-20250219,oauth-2025-04-20")
+	}
+	for key, value := range route.CustomHeaders {
+		header.Set(key, value)
+	}
 	if catalog.UsesSessionCookie(route.Model.ProviderSlug) {
 		openai.ApplyCredential(header, route.APIKey, true)
 	} else {
