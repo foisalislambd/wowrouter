@@ -26,8 +26,8 @@ func TestCodexUsesResponsesAndWebProvidersAreHidden(t *testing.T) {
 		t.Fatal("chatgpt-web should be unsupported")
 	}
 	cursor := For("cursor-api")
-	if !cursor.Unsupported {
-		t.Fatal("cursor-api should be unsupported")
+	if cursor.Format != FormatExecutor {
+		t.Fatal("cursor-api should use the agent executor")
 	}
 	by := map[string]Provider{}
 	for _, provider := range All() {
@@ -36,8 +36,8 @@ func TestCodexUsesResponsesAndWebProvidersAreHidden(t *testing.T) {
 	if by["chatgpt-web"].Protocol != ProtocolUnsupported {
 		t.Fatal(by["chatgpt-web"].Protocol)
 	}
-	if by["cursor-api"].Protocol != ProtocolUnsupported {
-		t.Fatal(by["cursor-api"].Protocol)
+	if by["cursor-api"].Protocol != ProtocolExecutor || by["kiro"].Protocol != ProtocolExecutor || by["grok-web"].Protocol != ProtocolExecutor {
+		t.Fatalf("cursor %s kiro %s grok %s", by["cursor-api"].Protocol, by["kiro"].Protocol, by["grok-web"].Protocol)
 	}
 	if by["arcee"].DefaultBaseURL != "https://api.arcee.ai/api/v1" {
 		t.Fatal(by["arcee"].DefaultBaseURL)
@@ -70,8 +70,18 @@ func TestCodexUsesResponsesAndWebProvidersAreHidden(t *testing.T) {
 	if _, ok := OAuth("github-copilot"); !ok {
 		t.Fatal("github copilot oauth missing")
 	}
-	if _, ok := OAuth("codex"); !ok {
-		t.Fatal("codex oauth missing")
+	codexAuth, ok := OAuth("codex")
+	if !ok || codexAuth.ClientID == "" || codexAuth.Extra["prompt"] != "login" {
+		t.Fatal("codex public client missing")
+	}
+	if kimi, ok := OAuth("kimi-coding"); !ok || kimi.ClientID == "" {
+		t.Fatal("kimi public client missing")
+	}
+	if xai, ok := OAuth("xai-oauth"); !ok || xai.ClientID == "" {
+		t.Fatal("xai public client missing")
+	}
+	if claude, ok := OAuth("anthropic"); !ok || claude.ClientID == "" || claude.RedirectURI == "" {
+		t.Fatal("claude code public client missing")
 	}
 }
 

@@ -46,6 +46,7 @@ type Provider struct {
 	AccountCount    int               `json:"accountCount"`
 	CustomHeaders   map[string]string `json:"customHeaders,omitempty"`
 	OAuthFlow       string            `json:"oauthFlow,omitempty"`
+	ConnectKind     string            `json:"connectKind,omitempty"`
 	ActiveModels    int               `json:"activeModels"`
 	TotalModels     int               `json:"totalModels"`
 	UpdatedAt       string            `json:"updatedAt"`
@@ -647,7 +648,12 @@ func providerFilterSlugs(query, category string) ([]string, bool) {
 	category = strings.TrimSpace(category)
 	wantAll := category == "" || strings.EqualFold(category, "all")
 	wantFree := strings.EqualFold(category, "free")
-	if needle == "" && wantAll {
+	connect := ""
+	if strings.HasPrefix(category, "connect:") {
+		connect = strings.TrimPrefix(category, "connect:")
+		wantAll = true
+	}
+	if needle == "" && wantAll && connect == "" {
 		return nil, false
 	}
 	var slugs []string
@@ -659,6 +665,9 @@ func providerFilterSlugs(query, category string) ([]string, bool) {
 			continue
 		}
 		if wantFree && !provider.Free {
+			continue
+		}
+		if connect != "" && catalog.ConnectKind(provider) != connect {
 			continue
 		}
 		if !wantAll && !wantFree && !strings.EqualFold(provider.Category, category) {
@@ -680,6 +689,7 @@ func (s *Store) categoryStats() ([]CategoryStat, error) {
 	counts := map[string]*tally{}
 	all := tally{}
 	free := tally{}
+	connects := map[string]*tally{}
 	for rows.Next() {
 		var slug, cipher string
 		var enabled, optional int
@@ -714,12 +724,34 @@ func (s *Store) categoryStats() ([]CategoryStat, error) {
 				free.ready++
 			}
 		}
+		kind := catalog.ConnectKind(def)
+		bucket := connects[kind]
+		if bucket == nil {
+			bucket = &tally{}
+			connects[kind] = bucket
+		}
+		bucket.total++
+		if ready {
+			bucket.ready++
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 
 	stats := []CategoryStat{{ID: "all", Label: "All", Total: all.total, Ready: all.ready}}
+	for _, kind := range []struct{ id, label string }{
+		{"apikey", "API key"},
+		{"oauth", "Sign in"},
+		{"web", "Web login"},
+		{"local", "Local"},
+	} {
+		item := connects[kind.id]
+		if item == nil || item.total == 0 {
+			continue
+		}
+		stats = append(stats, CategoryStat{ID: "connect:" + kind.id, Label: kind.label, Total: item.total, Ready: item.ready})
+	}
 	if free.total > 0 {
 		stats = append(stats, CategoryStat{ID: "free", Label: "Free", Total: free.total, Ready: free.ready})
 	}
@@ -1376,6 +1408,9 @@ func scanProvider(row scanner) (Provider, error) {
 	item.CustomHeaders = decodeHeaders(headerJSON)
 	if spec, ok := catalog.OAuth(item.Slug); ok {
 		item.OAuthFlow = spec.Flow
+	}
+	if ok {
+		item.ConnectKind = catalog.ConnectKind(def)
 	}
 	return item, nil
 }

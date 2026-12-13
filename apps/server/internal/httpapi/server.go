@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"airoute/server/internal/catalog"
+	"airoute/server/internal/provider/exec"
 	"airoute/server/internal/provider/openai"
 	"airoute/server/internal/resilience"
 	"airoute/server/internal/sse"
@@ -76,6 +77,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/providers/{slug}/oauth/device", s.oauthDevice)
 	mux.HandleFunc("POST /api/providers/{slug}/oauth/poll", s.oauthPoll)
 	mux.HandleFunc("POST /api/providers/{slug}/oauth/start", s.oauthPKCE)
+	mux.HandleFunc("POST /api/providers/{slug}/oauth/exchange", s.oauthExchange)
 	mux.HandleFunc("GET /oauth/callback", s.oauthCallback)
 	mux.HandleFunc("POST /v1/embeddings", s.gatewayEmbeddings)
 	mux.HandleFunc("POST /v1/audio/transcriptions", s.gatewayAudio)
@@ -293,6 +295,27 @@ func (s *Server) testProvider(w http.ResponseWriter, r *http.Request) {
 	def, known := catalog.BySlug(slug)
 	if apiKey == "" && (!known || !def.KeyOptional) {
 		writeAPIError(w, http.StatusBadRequest, credentialMissingMessage(slug))
+		return
+	}
+	if protocol == catalog.ProtocolExecutor {
+		upstream := "auto"
+		count := 0
+		if known {
+			count = len(def.Models)
+			if count > 0 && def.Models[0].UpstreamID != "" {
+				upstream = def.Models[0].UpstreamID
+			}
+		}
+		result, err := exec.Chat(r.Context(), slug, upstream, apiKey, []byte(`{"messages":[{"role":"user","content":"Reply with ok"}]}`))
+		if err != nil {
+			writeAPIError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		reply := result.Text
+		if len(reply) > 180 {
+			reply = reply[:180]
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "upstreamModels": count, "reply": reply})
 		return
 	}
 	if protocol != catalog.ProtocolOpenAIChat {

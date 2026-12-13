@@ -11,6 +11,7 @@ func TestSupportedProvidersLeaveTheRestUnsupported(t *testing.T) {
 		"inflection", "clarifai", "eden-ai", "piapi", "kong-ai-gateway", "inceptron",
 		"clova-studio", "codex-cloud", "gitlab-duo", "bedrock", "sap-ai-core",
 		"jules", "devin", "comfyui", "duckduckgo-web", "ghe-copilot", "copilot-web",
+		"kiro", "cursor", "amazon-q", "antigravity", "grok-web", "claude-web", "deepseek-web", "t3-web",
 	}
 	for _, slug := range working {
 		provider, ok := by[slug]
@@ -22,7 +23,7 @@ func TestSupportedProvidersLeaveTheRestUnsupported(t *testing.T) {
 		}
 	}
 	still := []string{
-		"puter", "cloudflare-playground", "chipotle", "kiro", "cursor", "sharedchat",
+		"puter", "cloudflare-playground", "chipotle", "sharedchat",
 		"copilot-m365-web", "poe-web", "auggie", "openinference",
 	}
 	for _, slug := range still {

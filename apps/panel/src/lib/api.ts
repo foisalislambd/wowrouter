@@ -14,6 +14,7 @@ export type Provider = {
   accountStrategy: string
   customHeaders?: Record<string, string>
   oauthFlow?: string
+  connectKind?: string
   accountCount: number
   activeModels: number
   totalModels: number
@@ -207,8 +208,15 @@ export function startDeviceLogin(slug: string, clientId: string) {
   })
 }
 
+export function finishBrowserLogin(slug: string, body: { callback?: string; code?: string; state?: string }) {
+  return request<{ saved: boolean }>(`/api/providers/${slug}/oauth/exchange`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
+}
+
 export function startBrowserLogin(slug: string, clientId: string) {
-  return request<{ url: string; state: string }>(`/api/providers/${slug}/oauth/start`, {
+  return request<{ url: string; state: string; paste?: boolean }>(`/api/providers/${slug}/oauth/start`, {
     method: "POST",
     body: JSON.stringify({ clientId }),
   })
@@ -222,7 +230,7 @@ export function pollDeviceLogin(slug: string) {
 }
 
 export function testProvider(slug: string, body: { apiKey?: string; baseUrl?: string; accountId?: string }) {
-  return request<{ ok: boolean; upstreamModels?: number; status?: number }>(`/api/providers/${slug}/test`, {
+  return request<{ ok: boolean; upstreamModels?: number; status?: number; reply?: string }>(`/api/providers/${slug}/test`, {
     method: "POST",
     body: JSON.stringify(body),
   })

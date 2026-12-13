@@ -2,6 +2,19 @@
 
 Versions follow the `version` field in the root `package.json`. Releases are published from `main`.
 
+## 1.7.0
+
+Cursor, Kiro, Amazon Q, and Antigravity complete a chat with the same private calls OmniRoute uses. Grok web, DeepSeek web, Claude web, and T3 web do too, with a Chrome TLS fingerprint. The other web-login providers stay off, and `docs/omniroute-parity.md` says why for every OmniRoute provider.
+
+- Cursor and Cursor API post Connect protobuf to `https://api2.cursor.sh/agent.v1.AgentService/Run`.
+- Kiro and Amazon Q post `generateAssistantResponse` and read `assistantResponseEvent` from the EventStream body.
+- Antigravity and agy post Cloud Code Assist `streamGenerateContent`. Sign-in still uses the public Google client. A Cloud Code project id can be saved as `project_id`.
+- DeepSeek web creates a session and solves DeepSeekHashV1 before `POST /api/v0/chat/completion`.
+- Grok CLI, Openference, RenderHour, and Muse Code sign in with the public client id, alongside Codex, xAI, Kimi, Claude Code, Antigravity, and GitHub Copilot. A refresh token is exchanged on the next 401.
+- The provider page has a searchable list, sign-in, guided cookie and token steps, and Test connection. For these executors, Test connection sends a short prompt and shows the reply plus the catalog model count.
+- ChatGPT web stays off because it needs a Playwright browser. Gemini web stays off because the page protocol is batchexecute. Perplexity web stays off because the session payload is private. Fusion, pipeline, and jev routing stay deferred. Kilo Code still needs `KILOCODE_OAUTH_CLIENT_ID`.
+- Web-login calls may violate those sites' terms.
+
 ## 1.6.0
 
 Chat calls follow each provider's path, headers, and auth. A base URL that already ends in the chat path is not given `/chat/completions` a second time.

@@ -13,6 +13,7 @@ import {
   loadProviderModels,
   pollDeviceLogin,
   setModelActive,
+  finishBrowserLogin,
   startBrowserLogin,
   startDeviceLogin,
   testProvider,
@@ -56,6 +57,8 @@ export default function ProviderPage() {
   const [clientId, setClientId] = useState("");
   const [headerText, setHeaderText] = useState("");
   const [device, setDevice] = useState<{ userCode: string; verificationUri: string } | null>(null);
+  const [pasteLogin, setPasteLogin] = useState(false);
+  const [callbackURL, setCallbackURL] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
   const generation = useRef(0);
 
@@ -210,9 +213,11 @@ export default function ProviderPage() {
     setNotice("");
     try {
       const result = await testProvider(slug, { baseUrl, accountId: accounts.find((account) => account.enabled)?.id });
-      const message = typeof result.upstreamModels === "number"
-        ? `Key works. The provider listed ${result.upstreamModels} models.`
-        : "The provider answered.";
+      const message = result.reply
+        ? `Key works. ${result.upstreamModels ?? 0} catalog models. Reply: ${result.reply}`
+        : typeof result.upstreamModels === "number"
+          ? `Key works. The provider listed ${result.upstreamModels} models.`
+          : "The provider answered.";
       setNotice(message);
       toast(message);
     } catch (err) {
@@ -246,8 +251,11 @@ export default function ProviderPage() {
     try {
       if (provider?.oauthFlow === "pkce") {
         const started = await startBrowserLogin(slug, clientId.trim());
+        setPasteLogin(Boolean(started.paste));
         window.open(started.url, "_blank", "noopener,noreferrer");
-        setNotice("Finish sign-in in the new tab. WowRouter saves the token when the provider redirects back.");
+        setNotice(started.paste
+          ? "Finish sign-in in the new tab, then paste the callback URL below."
+          : "Finish sign-in in the new tab. WowRouter saves the token when the provider redirects back.");
         return;
       }
       const started = await startDeviceLogin(slug, clientId.trim());
@@ -255,6 +263,24 @@ export default function ProviderPage() {
       setNotice("Open the verification page, enter the code, then choose I've signed in.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not start sign-in");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function finishPaste() {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const value = callbackURL.trim();
+      await finishBrowserLogin(slug, value.includes("://") ? { callback: value } : { code: value });
+      setPasteLogin(false);
+      setCallbackURL("");
+      setProvider(await getProvider(slug));
+      setNotice("Signed in. The token is encrypted on this computer.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not finish sign-in");
     } finally {
       setBusy(false);
     }
@@ -458,11 +484,11 @@ export default function ProviderPage() {
         <section className="panel-card panel-card-body mt-6">
           <h2 className="text-sm font-semibold text-gray-900 dark:text-white">{provider?.slug === "github-copilot" || provider?.slug === "ghe-copilot" ? "Sign in with GitHub" : "Sign in"}</h2>
           <p className="mt-2 max-w-3xl text-sm text-gray-600 dark:text-gray-300">
-            {provider?.slug === "github-copilot"
-              ? "Leave the client id empty to use GitHub's published Copilot client. Enter one, or set GITHUB_OAUTH_CLIENT_ID, only when you want a different app."
+            {provider?.slug === "github-copilot" || provider?.slug === "codex" || provider?.slug === "xai-oauth" || provider?.slug === "kimi-coding" || provider?.slug === "anthropic" || provider?.slug === "antigravity" || provider?.slug === "agy"
+              ? "Leave the client id empty. WowRouter uses the same public client as the official CLI. Enter one, or set the provider's environment variable, only when you want a different app."
               : provider?.oauthFlow === "pkce"
-                ? "This provider needs its own OAuth client id in the field, or the environment variable named on the provider. WowRouter does not ship that client id. After you open sign-in, the provider redirects back to this computer."
-                : "Save the enterprise base URL first. Enter the OAuth app client id you created for this machine, then start device sign-in. WowRouter does not ship a shared client id."}
+                ? "This provider needs its own OAuth client id in the field. After you open sign-in, the provider redirects back to this computer."
+                : "Save the enterprise base URL first. Leave the client id empty to use GitHub's published Copilot client, or enter the OAuth app id you created for this enterprise."}
           </p>
           <div className="mt-4 flex flex-wrap items-end gap-3">
             <label className="block min-w-64 flex-1 text-sm">
@@ -479,6 +505,17 @@ export default function ProviderPage() {
               {provider?.oauthFlow === "pkce" ? "Open sign-in" : "Start device sign-in"}
             </button>
           </div>
+          {pasteLogin && (
+            <div className="mt-4">
+              <label className="block text-sm">
+                <span className="font-medium text-gray-700 dark:text-gray-200">Callback URL or code</span>
+                <textarea value={callbackURL} onChange={(event) => setCallbackURL(event.target.value)} rows={3} placeholder="Paste the full URL from the address bar, or the code it contains" className="mt-1.5 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-mono text-sm dark:border-gray-700 dark:bg-white/5 dark:text-white" />
+              </label>
+              <button type="button" onClick={finishPaste} disabled={busy} className="mt-3 rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5">
+                Save sign-in
+              </button>
+            </div>
+          )}
           {device && (
             <div className="mt-4 rounded-lg border border-gray-200 p-3 text-sm dark:border-gray-700">
               <p className="text-gray-600 dark:text-gray-300">
@@ -509,11 +546,25 @@ export default function ProviderPage() {
         </section>
       )}
 
+      {provider?.protocol === "executor" && (
+        <section className="panel-card panel-card-body mt-6">
+          <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Connect this provider</h2>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-gray-600 dark:text-gray-300">
+            {executorSteps(provider.slug).map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+          <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
+            Save the credential, then use Test connection. Web-login calls use a Chrome TLS fingerprint. Driving a signed-in website from this router may violate that site's terms.
+          </p>
+        </section>
+      )}
+
       {provider?.protocol === "unsupported" && provider.category === "Web Cookie" && (
         <section className="panel-card panel-card-body mt-6">
           <h2 className="text-sm font-semibold text-gray-900 dark:text-white">No stable session API</h2>
           <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
-            This site expects a browser session, a captcha, or a private websocket. A pasted cookie does not make chat reliable, so WowRouter leaves it unsupported. Driving a signed-in website from this router may violate that site's terms.
+            {provider.summary || "This site expects a browser session, a captcha, or a private websocket. Driving a signed-in website from this router may violate that site's terms. Chat stays off because an OpenAI-shaped request to that host does not work."}
           </p>
         </section>
       )}
@@ -730,8 +781,62 @@ function canLoadModels(protocol: string | undefined) {
   return protocol === "openai_chat" || protocol === "anthropic" || protocol === "gemini" || protocol === "ollama_chat" || protocol === "cohere_chat";
 }
 
+function executorSteps(slug: string) {
+  switch (slug) {
+    case "cursor":
+    case "cursor-api":
+      return [
+        "In Cursor, copy the account access token.",
+        "If the value contains ::, paste only the part after it.",
+        "Save it as the API key. Chat calls api2.cursor.sh with Cursor's agent protobuf.",
+      ];
+    case "kiro":
+    case "amazon-q":
+      return [
+        "Paste the Kiro or Amazon Q access token.",
+        "A Builder ID account can be JSON: {\"access_token\":\"…\",\"profileArn\":\"…\"}.",
+        "Chat calls generateAssistantResponse and reads the EventStream reply.",
+      ];
+    case "antigravity":
+    case "agy":
+      return [
+        "Use Sign in with Google above, or paste a token JSON.",
+        "Include project_id when you already know the Cloud Code project.",
+        "Chat calls cloudcode-pa.googleapis.com streamGenerateContent.",
+      ];
+    case "grok-web":
+      return [
+        "Sign in at grok.com.",
+        "Copy the request Cookie header from a chat call.",
+        "Paste that cookie below. The call goes to grok.com's app-chat API.",
+      ];
+    case "deepseek-web":
+      return [
+        "Sign in at chat.deepseek.com.",
+        "Copy the bearer token from a chat request.",
+        "Paste the token. WowRouter solves the DeepSeekHashV1 proof before completion.",
+      ];
+    case "claude-web":
+      return [
+        "Sign in at claude.ai.",
+        "Copy the sessionKey cookie, or the whole Cookie header.",
+        "Paste it below. Chat uses the claude.ai organizations API.",
+      ];
+    case "t3-web":
+      return [
+        "Sign in at t3.chat.",
+        "Copy the Cookie header from a chat request.",
+        "Paste it below. Chat posts to t3.chat/api/chat.",
+      ];
+    default:
+      return ["Paste the access token or session cookie from the provider.", "Save, then use Test connection."];
+  }
+}
+
 function credentialLabel(provider: Provider | null) {
   if (provider?.protocol === "session_token") return "Access token";
+  if (provider?.protocol === "executor" && provider.category === "Web Cookie") return "Session cookie";
+  if (provider?.protocol === "executor") return "Access token";
   if (provider?.slug === "sap-ai-core") return "Service key JSON";
   if (provider?.slug === "bedrock") return "AWS access key";
   if (provider?.category === "Web Cookie") return "Session cookie";
@@ -742,6 +847,8 @@ function credentialPlaceholder(provider: Provider | null) {
   if (provider?.protocol === "session_token") return "Paste the bearer token";
   if (provider?.slug === "sap-ai-core") return '{"clientid":"…","clientsecret":"…","url":"…"}';
   if (provider?.slug === "bedrock") return "accessKeyId:secretAccessKey";
+  if (provider?.protocol === "executor" && provider.category === "Web Cookie") return "Paste the session cookie or bearer token";
+  if (provider?.protocol === "executor") return "Paste the access token";
   if (provider?.category === "Web Cookie") return "Paste the session cookie";
   return "sk-...";
 }

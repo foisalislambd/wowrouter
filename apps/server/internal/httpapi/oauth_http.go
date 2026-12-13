@@ -15,14 +15,15 @@ import (
 )
 
 type oauthPending struct {
-	DeviceCode string
-	ClientID   string
-	TokenURL   string
-	Interval   time.Duration
-	Verifier   string
-	Redirect   string
-	State      string
-	Slug       string
+	DeviceCode   string
+	ClientID     string
+	TokenURL     string
+	Interval     time.Duration
+	Verifier     string
+	Redirect     string
+	State        string
+	Slug         string
+	ClientSecret string
 }
 
 func (s *Server) oauthDevice(w http.ResponseWriter, r *http.Request) {
@@ -145,6 +146,7 @@ func (s *Server) oauthPoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token.ClientID = pending.ClientID
+	token.ClientSecret = pending.ClientSecret
 	token.TokenURL = pending.TokenURL
 	saved := oauthflow.Encode(token)
 	if _, err := s.Store.UpdateProvider(slug, store.ProviderUpdate{APIKey: &saved}); err != nil {
@@ -188,7 +190,10 @@ func (s *Server) oauthPKCE(w http.ResponseWriter, r *http.Request) {
 	}
 	state := base64.RawURLEncoding.EncodeToString(raw)
 	redirect := "http://" + r.Host + "/oauth/callback"
-	authURL, err := oauthflow.AuthURL(spec.AuthorizeURL, clientID, redirect, challenge, state, spec.Scopes)
+	if spec.RedirectURI != "" {
+		redirect = spec.RedirectURI
+	}
+	authURL, err := oauthflow.AuthURL(spec.AuthorizeURL, clientID, redirect, challenge, state, spec.Scopes, spec.Extra)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, err.Error())
 		return
@@ -197,11 +202,47 @@ func (s *Server) oauthPKCE(w http.ResponseWriter, r *http.Request) {
 	if s.oauthPending == nil {
 		s.oauthPending = map[string]oauthPending{}
 	}
-	pending := oauthPending{Slug: slug, ClientID: clientID, TokenURL: spec.TokenURL, Verifier: verifier, Redirect: redirect, State: state}
+	pending := oauthPending{Slug: slug, ClientID: clientID, ClientSecret: spec.ClientSecret, TokenURL: spec.TokenURL, Verifier: verifier, Redirect: redirect, State: state}
 	s.oauthPending[slug] = pending
 	s.oauthPending["state:"+state] = pending
 	s.oauthMu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"url": authURL, "state": state})
+	writeJSON(w, http.StatusOK, map[string]any{"url": authURL, "state": state, "paste": spec.RedirectURI != ""})
+}
+
+func (s *Server) oauthExchange(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	var body struct {
+		Callback string `json:"callback"`
+		Code     string `json:"code"`
+		State    string `json:"state"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	code, state := strings.TrimSpace(body.Code), strings.TrimSpace(body.State)
+	if body.Callback != "" {
+		parsed, err := url.Parse(strings.TrimSpace(body.Callback))
+		if err != nil || parsed.Query().Get("code") == "" {
+			writeAPIError(w, http.StatusBadRequest, "paste the full callback URL, including the code")
+			return
+		}
+		code = parsed.Query().Get("code")
+		if state == "" {
+			state = parsed.Query().Get("state")
+		}
+	}
+	s.oauthMu.Lock()
+	pending, ok := s.oauthPending["state:"+state]
+	if !ok {
+		pending, ok = s.oauthPending[slug]
+	}
+	s.oauthMu.Unlock()
+	if !ok || pending.Slug != slug || code == "" {
+		writeAPIError(w, http.StatusBadRequest, "start sign-in first, then paste the callback URL")
+		return
+	}
+	s.completePKCE(w, r, pending, code, true)
 }
 
 func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
@@ -214,17 +255,28 @@ func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "sign-in session was not found", http.StatusBadRequest)
 		return
 	}
+	s.completePKCE(w, r, pending, code, false)
+}
+
+func (s *Server) completePKCE(w http.ResponseWriter, r *http.Request, pending oauthPending, code string, jsonResponse bool) {
 	form := url.Values{}
 	form.Set("grant_type", "authorization_code")
 	form.Set("code", code)
 	form.Set("client_id", pending.ClientID)
 	form.Set("code_verifier", pending.Verifier)
 	form.Set("redirect_uri", pending.Redirect)
+	if pending.ClientSecret != "" {
+		form.Set("client_secret", pending.ClientSecret)
+	}
 	header := http.Header{}
 	header.Set("Content-Type", "application/x-www-form-urlencoded")
 	header.Set("Accept", "application/json")
 	resp, err := s.OpenAI.Send(r.Context(), http.MethodPost, pending.TokenURL, []byte(form.Encode()), header)
 	if err != nil {
+		if jsonResponse {
+			writeAPIError(w, http.StatusBadGateway, err.Error())
+			return
+		}
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -232,20 +284,33 @@ func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 	payload, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	token, err := oauthflow.ParseToken(payload)
 	if err != nil {
+		if jsonResponse {
+			writeAPIError(w, http.StatusBadGateway, err.Error())
+			return
+		}
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
 	token.ClientID = pending.ClientID
+	token.ClientSecret = pending.ClientSecret
 	token.TokenURL = pending.TokenURL
 	saved := oauthflow.Encode(token)
 	if _, err := s.Store.UpdateProvider(pending.Slug, store.ProviderUpdate{APIKey: &saved}); err != nil {
+		if jsonResponse {
+			writeAPIError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	s.oauthMu.Lock()
 	delete(s.oauthPending, pending.Slug)
-	delete(s.oauthPending, "state:"+state)
+	delete(s.oauthPending, "state:"+pending.State)
 	s.oauthMu.Unlock()
+	if jsonResponse {
+		writeJSON(w, http.StatusOK, map[string]any{"saved": true})
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = io.WriteString(w, "<!doctype html><title>WowRouter</title><p>Signed in. You can close this tab and return to the panel.</p>")
 }

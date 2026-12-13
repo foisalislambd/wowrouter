@@ -35,6 +35,7 @@ type Provider struct {
 
 const (
 	ProtocolOpenAIChat  = "openai_chat"
+	ProtocolExecutor    = "executor"
 	ProtocolAnthropic   = "anthropic_messages"
 	ProtocolGemini      = "gemini_generate"
 	ProtocolOllama      = "ollama_chat"
@@ -71,9 +72,28 @@ func All() []Provider {
 }
 
 // SupportsChat reports protocols the combo and auto ranker can call.
+// ConnectKind is how a person adds the provider: apikey, oauth, web, or local.
+func ConnectKind(provider Provider) string {
+	switch provider.Protocol {
+	case ProtocolOllama:
+		return "local"
+	case ProtocolUnsupported:
+		if provider.Category == "Web Cookie" || strings.Contains(strings.ToLower(provider.Slug), "-web") {
+			return "web"
+		}
+	}
+	if _, ok := OAuth(provider.Slug); ok {
+		return "oauth"
+	}
+	if provider.Protocol == ProtocolSession {
+		return "web"
+	}
+	return "apikey"
+}
+
 func SupportsChat(protocol string) bool {
 	switch protocol {
-	case ProtocolOpenAIChat, ProtocolAnthropic, ProtocolGemini, ProtocolOllama, ProtocolCohere,
+	case ProtocolOpenAIChat, ProtocolExecutor, ProtocolAnthropic, ProtocolGemini, ProtocolOllama, ProtocolCohere,
 		ProtocolGitLab, ProtocolBedrock, ProtocolSAP, ProtocolClova, ProtocolCloudAgent,
 		ProtocolComfy, ProtocolDuck, ProtocolOAuthDevice, ProtocolSession:
 		return true
