@@ -35,7 +35,7 @@ The panel is at `http://127.0.0.1:5173`. The router is at `http://127.0.0.1:8787
 
 ```bash
 go test ./apps/server/...
-node --test packages/cli/bin/wowrouter.test.js
+node --test packages/cli/bin/wowrouter.test.js scripts/publish_npm.test.mjs
 ```
 
 4. If you changed the panel, build it with `npm run build:panel`.

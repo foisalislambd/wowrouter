@@ -74,7 +74,7 @@ From the repo root:
 
 ```bash
 go test ./apps/server/...
-node --test packages/cli/bin/wowrouter.test.js
+node --test packages/cli/bin/wowrouter.test.js scripts/publish_npm.test.mjs
 ```
 
 On Windows, `go test` can print `ok` and still exit 1 when it cannot delete the test executable because the file is locked. Run it again before treating that as a failed test. If the test output itself failed, that exit code is real.
@@ -82,6 +82,8 @@ On Windows, `go test` can print `ok` and still exit 1 when it cannot delete the 
 ## Releases
 
 The version that gets published is the `version` field in the root `package.json`. Pushing `main` with a version higher than the latest tag builds the desktop zips, publishes `wowrouter` and `airoute` to npm, publishes `@foisalislambd/wowrouter` and `@foisalislambd/airoute` to GitHub Packages, pushes both Docker image names, and creates the GitHub release.
+
+npm can accept a publish and still take a few minutes to list the version. The publish script keeps checking the registry. The release fails if `wowrouter` or `airoute` is still missing when that wait ends.
 
 Put `skip release` in the commit message when that push should not publish.
 
