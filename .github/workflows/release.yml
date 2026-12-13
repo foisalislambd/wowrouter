@@ -109,6 +109,8 @@ jobs:
         run: |
           npm install -g npm@latest
           npm --version
+          # The script exits non-zero unless wowrouter and airoute are visible on npm.
+          # npm 12 can print "+ airoute@version" while the registry is still processing.
           node scripts/publish_npm.mjs
 
       - name: Create the GitHub release and tag
