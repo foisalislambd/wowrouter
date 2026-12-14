@@ -368,7 +368,7 @@ func qwenworkChat(ctx context.Context, slug, model, secret string, body []byte) 
 		}
 		return status, "", fmt.Errorf("qwenwork chat failed with status %d: %s", resp.StatusCode, clip(payload))
 	}
-	text, err := parseQwenworkStream(resp.Body)
+	text, err := parseQwenworkStream(ctx, resp.Body)
 	if err != nil {
 		return http.StatusBadGateway, "", err
 	}
@@ -455,7 +455,7 @@ func buildQwenworkPayload(body []byte, config qwenworkModelConfig, userID string
 
 // parseQwenworkStream reads SSE data lines. Each event may be a bare OpenAI
 // chunk or a wrapper {statusCodeValue, body} whose body is the chunk JSON.
-func parseQwenworkStream(reader io.Reader) (string, error) {
+func parseQwenworkStream(ctx context.Context, reader io.Reader) (string, error) {
 	var out strings.Builder
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 64*1024), 4<<20)
@@ -473,6 +473,7 @@ func parseQwenworkStream(reader io.Reader) (string, error) {
 			return out.String(), err
 		}
 		out.WriteString(text)
+		emitDelta(ctx, text)
 		if done {
 			break
 		}

@@ -1,10 +1,12 @@
 import { panelConfig } from "@/config/panel.config";
 import { useSidebar } from "@/context/sidebar-context";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
+import { useI18n } from "@/lib/i18n";
 import { Menu, X } from "lucide-react";
 import { Link } from "react-router-dom";
 
 export function PanelHeader() {
+  const { t } = useI18n();
   const { isMobileOpen, isDesktop, toggleMobileSidebar } = useSidebar();
 
   return (
@@ -14,7 +16,7 @@ export function PanelHeader() {
           type="button"
           onClick={toggleMobileSidebar}
           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-gray-800 dark:text-gray-400 dark:hover:bg-white/5 ${isDesktop ? "lg:hidden" : ""}`}
-          aria-label={isMobileOpen ? "Close menu" : "Open menu"}
+          aria-label={isMobileOpen ? t("common.closeMenu") : t("common.openMenu")}
         >
           {!isDesktop && isMobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
         </button>

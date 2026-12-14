@@ -1,4 +1,6 @@
 import { PanelPageHeader } from "@/components/layout/panel-page-header";
+import { CacheSettingsSection } from "@/components/cache-settings";
+import { CompressionPlansSection } from "@/components/compression-plans";
 import { MarkdownView } from "@/components/markdown-view";
 import { DangerButton, EmptyState, ErrorNote, LoadingBlock } from "@/components/ui/feedback";
 import { activityTabs, agentTabs, costTabs, endpointTabs, healthTabs, keyTabs, localTabs, PageTabs, routeTabs, type PageTab } from "@/components/ui/page-tabs";
@@ -48,6 +50,7 @@ import {
   type Guards,
 } from "@/lib/api";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useI18n, type MessageKey } from "@/lib/i18n";
 import { Link, useSearchParams } from "react-router-dom";
 
 function Frame({ title, children, tabs, actions }: { title: string; children: ReactNode; tabs?: PageTab[]; actions?: ReactNode }) {
@@ -259,6 +262,7 @@ export function HealthPage() {
           <Stat label="Active models" value={String(data.activeModels)} />
         </div>
       )}
+      <ObservabilitySection />
       <h2 className="mt-6 mb-2 text-sm font-semibold">Calls by provider</h2>
       {(data?.providersStats ?? []).map((row) => (
         <p key={row.provider} className="text-sm text-gray-600 dark:text-gray-300">{row.provider}: {row.requests} calls, {row.errors} errors</p>
@@ -513,6 +517,7 @@ export function CachePage() {
       {error && <p className="text-sm text-error-500">{error}</p>}
       <p className="text-sm">Enabled: {data?.enabled ? "yes" : "no"}. Entries: {data?.entries ?? 0}. TTL {data?.ttl ?? 0}s. Oldest {data?.oldest || "—"}.</p>
       <DangerButton label="Clear cache" title="Clear cached replies?" body="The next matching call will ask the provider again." onConfirm={async () => { await clearCache(); reload(); }} />
+      <CacheSettingsSection />
     </Frame>
   );
 }
@@ -642,6 +647,7 @@ ${result.text}`);
         {error && <p className="text-sm text-error-500">{error}</p>}
         {out && <pre className="whitespace-pre-wrap text-sm">{out}</pre>}
       </form>
+      <CompressionPlansSection />
     </Frame>
   );
 }
@@ -909,5 +915,80 @@ export function OnboardingPage() {
         ))}
       </div>
     </Frame>
+  );
+}
+
+type ProbeState = { state: "checking" } | { state: "up" | "down"; detail: string };
+
+const observabilityEndpoints: { path: string; labelKey: MessageKey }[] = [
+  { path: "/metrics", labelKey: "health.metrics" },
+  { path: "/livez", labelKey: "health.liveness" },
+  { path: "/readyz", labelKey: "health.readiness" },
+];
+
+/**
+ * Live probe of the router's observability endpoints. The SPA fallback serves
+ * index.html (200, text/html) for unknown paths, so an HTML response counts as
+ * "not available", never as a fake OK.
+ */
+function ObservabilitySection() {
+  const { t } = useI18n();
+  const [probes, setProbes] = useState<Record<string, ProbeState>>({});
+  useEffect(() => {
+    let cancel = false;
+    for (const { path } of observabilityEndpoints) {
+      fetch(path, { headers: { Accept: "text/plain, application/json" } })
+        .then(async (res) => {
+          const type = res.headers.get("content-type") ?? "";
+          const body = (await res.text()).slice(0, 120).trim();
+          const up = res.ok && !type.includes("text/html");
+          if (!cancel) {
+            setProbes((prev) => ({
+              ...prev,
+              [path]: { state: up ? "up" : "down", detail: `HTTP ${res.status}${body ? ` — ${body.split("\n")[0]}` : ""}` },
+            }));
+          }
+        })
+        .catch((err: Error) => {
+          if (!cancel) setProbes((prev) => ({ ...prev, [path]: { state: "down", detail: err.message } }));
+        });
+    }
+    return () => {
+      cancel = true;
+    };
+  }, []);
+  return (
+    <section className="mt-6">
+      <h2 className="mb-1 text-sm font-semibold">{t("health.observability")}</h2>
+      <p className="mb-3 text-sm text-gray-600 dark:text-gray-300">{t("health.observabilityHint")}</p>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {observabilityEndpoints.map(({ path, labelKey }) => {
+          const probe = probes[path];
+          return (
+            <section key={path} className="panel-card panel-card-body">
+              <p className="text-xs text-gray-500">{t(labelKey)}</p>
+              <p className="mt-1 text-sm font-medium text-gray-900 dark:text-white">
+                {!probe || probe.state === "checking"
+                  ? t("health.checking")
+                  : probe.state === "up"
+                    ? t("health.available")
+                    : t("health.unavailable")}
+              </p>
+              {probe && probe.state !== "checking" && (
+                <p className="mt-1 break-all font-mono text-xs text-gray-500">{probe.detail}</p>
+              )}
+              <a
+                href={path}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-2 inline-block text-xs font-medium text-brand-600 hover:underline dark:text-brand-400"
+              >
+                {t("health.openRaw")}
+              </a>
+            </section>
+          );
+        })}
+      </div>
+    </section>
   );
 }

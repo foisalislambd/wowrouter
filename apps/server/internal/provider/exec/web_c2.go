@@ -245,7 +245,7 @@ func zaiSignedChat(ctx context.Context, model, token, proof string, body []byte,
 	headers["Accept"] = "text/event-stream"
 	headers["X-FE-Version"] = zaiFEVersion(ctx)
 	headers["X-Signature"] = zaiSignature(timestampMs, requestID, userID, prompt)
-	status, raw, _, err = postJSON(ctx, zaiBase+"/api/v2/chat/completions?"+query, payload, headers)
+	status, raw, _, err = postJSON(withLineDelta(ctx, cumulativeLineDelta(func(raw []byte) string { t, _ := zaiText(raw); return t })), zaiBase+"/api/v2/chat/completions?"+query, payload, headers)
 	if err != nil {
 		return 0, "", err
 	}
@@ -704,7 +704,7 @@ func zedHosted(ctx context.Context, model, secret string, body []byte) (int, str
 		if err != nil {
 			return http.StatusBadGateway, "", err
 		}
-		status, raw, header, err := postJSON(ctx, zedCloudBase+"/completions", payload, map[string]string{
+		status, raw, header, err := postJSON(withLineDelta(ctx, cumulativeLineDelta(func(raw []byte) string { t, _ := zedText(wire, raw); return t })), zedCloudBase+"/completions", payload, map[string]string{
 			"Accept":                                "application/x-ndjson, text/event-stream, */*",
 			"User-Agent":                            "OmniRoute/zed-hosted",
 			"x-zed-version":                         zedClientVersion,

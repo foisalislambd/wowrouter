@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,8 @@ const (
 	settingOIDCIssuer  = "oidc_issuer"
 	settingOIDCClient  = "oidc_client_id"
 	settingOIDCSecret  = "oidc_client_secret"
+	settingOIDCEmails  = "oidc_allowed_emails"
+	settingOIDCSubs    = "oidc_allowed_subjects"
 	defaultShare       = 60
 )
 
@@ -36,10 +39,90 @@ type Features struct {
 
 // OIDCPublic is the sign-in provider, without the client secret.
 type OIDCPublic struct {
-	Enabled   bool   `json:"enabled"`
-	Issuer    string `json:"issuer"`
-	ClientID  string `json:"clientId"`
-	HasSecret bool   `json:"hasSecret"`
+	Enabled         bool     `json:"enabled"`
+	Issuer          string   `json:"issuer"`
+	ClientID        string   `json:"clientId"`
+	HasSecret       bool     `json:"hasSecret"`
+	AllowedEmails   []string `json:"allowedEmails"`
+	AllowedSubjects []string `json:"allowedSubjects"`
+	// AllowListConfigured is true when the saved lists or the
+	// WOWROUTER_OIDC_ALLOWED_* env vars name at least one identity.
+	// OIDC sign-in is only restricted when this is true; an empty
+	// allow-list (pre-existing setups) lets any account the issuer
+	// authenticates sign in, which the panel warns about.
+	AllowListConfigured bool `json:"allowListConfigured"`
+	EnvAllowList        bool `json:"envAllowList"`
+}
+
+// OIDCAllowList is the effective sign-in allow-list: saved panel
+// settings unioned with the WOWROUTER_OIDC_ALLOWED_EMAILS /
+// WOWROUTER_OIDC_ALLOWED_SUBJECTS environment variables.
+type OIDCAllowList struct {
+	Emails   []string
+	Subjects []string
+}
+
+// Configured reports whether any identity is allow-listed.
+func (a OIDCAllowList) Configured() bool {
+	return len(a.Emails) > 0 || len(a.Subjects) > 0
+}
+
+// Allows reports whether an ID-token identity may sign in. An empty
+// allow-list allows everyone (legacy behaviour, warned in the panel);
+// a configured list requires an exact subject match or an email match
+// (case-insensitive, "*@domain" matches any address at that domain).
+// An email the issuer explicitly marks unverified never matches.
+func (a OIDCAllowList) Allows(subject, email string, emailVerified *bool) bool {
+	if !a.Configured() {
+		return true
+	}
+	subject = strings.TrimSpace(subject)
+	for _, want := range a.Subjects {
+		if subject != "" && subject == want {
+			return true
+		}
+	}
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" || (emailVerified != nil && !*emailVerified) {
+		return false
+	}
+	for _, want := range a.Emails {
+		if email == want {
+			return true
+		}
+		if strings.HasPrefix(want, "*@") && strings.HasSuffix(email, want[1:]) && len(email) > len(want)-1 {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseOIDCAllowList splits a comma/semicolon/newline separated list,
+// trims, lower-cases emails, and drops empties and duplicates.
+func ParseOIDCAllowList(raw string, emails bool) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, part := range strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ';' || r == '\n' || r == '\r' || r == '\t' || r == ' '
+	}) {
+		part = strings.TrimSpace(part)
+		if emails {
+			part = strings.ToLower(part)
+		}
+		if part == "" || seen[part] {
+			continue
+		}
+		seen[part] = true
+		out = append(out, part)
+	}
+	return out
+}
+
+func oidcEnvAllowList() OIDCAllowList {
+	return OIDCAllowList{
+		Emails:   ParseOIDCAllowList(os.Getenv("WOWROUTER_OIDC_ALLOWED_EMAILS"), true),
+		Subjects: ParseOIDCAllowList(os.Getenv("WOWROUTER_OIDC_ALLOWED_SUBJECTS"), false),
+	}
 }
 
 // Memory is a note prepended to chat calls when the memory toggle is on.
@@ -57,6 +140,9 @@ type StoredFile struct {
 	Bytes     int    `json:"bytes"`
 	Path      string `json:"-"`
 	CreatedAt string `json:"createdAt"`
+	// OwnerKeyID is the router key that uploaded the file ("" = legacy
+	// row created before ownership tracking, shared for compatibility).
+	OwnerKeyID string `json:"-"`
 }
 
 // Batch is a small JSONL job stored locally.
@@ -70,6 +156,7 @@ type Batch struct {
 	RequestCounts string `json:"request_counts"`
 	CreatedAt     string `json:"created_at"`
 	CompletedAt   string `json:"completed_at"`
+	OwnerKeyID    string `json:"-"`
 }
 
 // PanelLocked is true when a password or OIDC sign-in is required.
@@ -177,7 +264,33 @@ func (s *Store) OIDCPublic() (OIDCPublic, error) {
 		return out, err
 	}
 	out.HasSecret = secret != ""
+	emails, err := s.setting(settingOIDCEmails)
+	if err != nil {
+		return out, err
+	}
+	out.AllowedEmails = ParseOIDCAllowList(emails, true)
+	subjects, err := s.setting(settingOIDCSubs)
+	if err != nil {
+		return out, err
+	}
+	out.AllowedSubjects = ParseOIDCAllowList(subjects, false)
+	env := oidcEnvAllowList()
+	out.EnvAllowList = env.Configured()
+	out.AllowListConfigured = env.Configured() || len(out.AllowedEmails) > 0 || len(out.AllowedSubjects) > 0
 	return out, nil
+}
+
+// OIDCAllowList returns the effective allow-list (saved + env).
+func (s *Store) OIDCAllowList() (OIDCAllowList, error) {
+	pub, err := s.OIDCPublic()
+	if err != nil {
+		return OIDCAllowList{}, err
+	}
+	env := oidcEnvAllowList()
+	return OIDCAllowList{
+		Emails:   ParseOIDCAllowList(strings.Join(append(pub.AllowedEmails, env.Emails...), ","), true),
+		Subjects: ParseOIDCAllowList(strings.Join(append(pub.AllowedSubjects, env.Subjects...), ","), false),
+	}, nil
 }
 
 // OIDCSecret opens the stored client secret.
@@ -190,7 +303,18 @@ func (s *Store) OIDCSecret() (string, error) {
 }
 
 // SaveOIDC turns SSO on or off. An empty secret keeps the saved one.
-func (s *Store) SaveOIDC(enabled bool, issuer, clientID, clientSecret string) (OIDCPublic, error) {
+// Enabling OIDC requires a non-empty allow-list (saved or env): with a
+// public issuer, an unrestricted OIDC login would hand a panel session
+// to anyone who can create an account there. Setups enabled before the
+// allow-list existed keep working until re-saved, with a panel warning.
+func (s *Store) SaveOIDC(enabled bool, issuer, clientID, clientSecret string, allowedEmails, allowedSubjects []string) (OIDCPublic, error) {
+	allowedEmails = ParseOIDCAllowList(strings.Join(allowedEmails, ","), true)
+	allowedSubjects = ParseOIDCAllowList(strings.Join(allowedSubjects, ","), false)
+	for _, email := range allowedEmails {
+		if !strings.Contains(email, "@") {
+			return OIDCPublic{}, errString("OIDC allowed emails must be email addresses or *@domain")
+		}
+	}
 	issuer = strings.TrimRight(strings.TrimSpace(issuer), "/")
 	clientID = strings.TrimSpace(clientID)
 	if enabled {
@@ -207,11 +331,20 @@ func (s *Store) SaveOIDC(enabled bool, issuer, clientID, clientSecret string) (O
 		if strings.TrimSpace(clientSecret) == "" && existing == "" {
 			return OIDCPublic{}, errString("OIDC needs a client secret")
 		}
+		if len(allowedEmails) == 0 && len(allowedSubjects) == 0 && !oidcEnvAllowList().Configured() {
+			return OIDCPublic{}, errString("OIDC needs an allow-list: add at least one allowed email or subject, or set WOWROUTER_OIDC_ALLOWED_EMAILS / WOWROUTER_OIDC_ALLOWED_SUBJECTS")
+		}
 	}
 	if err := s.setSetting(settingOIDCIssuer, issuer); err != nil {
 		return OIDCPublic{}, err
 	}
 	if err := s.setSetting(settingOIDCClient, clientID); err != nil {
+		return OIDCPublic{}, err
+	}
+	if err := s.setSetting(settingOIDCEmails, strings.Join(allowedEmails, ",")); err != nil {
+		return OIDCPublic{}, err
+	}
+	if err := s.setSetting(settingOIDCSubs, strings.Join(allowedSubjects, ",")); err != nil {
 		return OIDCPublic{}, err
 	}
 	if strings.TrimSpace(clientSecret) != "" {
@@ -430,7 +563,7 @@ func (s *Store) MemoryText() (string, error) {
 }
 
 // InsertFile records a file that already exists on disk.
-func (s *Store) InsertFile(filename, purpose, path string, size int) (StoredFile, error) {
+func (s *Store) InsertFile(filename, purpose, path string, size int, ownerKeyID ...string) (StoredFile, error) {
 	id, err := newID()
 	if err != nil {
 		return StoredFile{}, err
@@ -439,16 +572,19 @@ func (s *Store) InsertFile(filename, purpose, path string, size int) (StoredFile
 		ID: "file_" + id, Filename: filename, Purpose: purpose, Bytes: size, Path: path,
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
-	_, err = s.db.Exec(`INSERT INTO stored_files (id, filename, purpose, bytes, path, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		item.ID, item.Filename, item.Purpose, item.Bytes, item.Path, item.CreatedAt)
+	if len(ownerKeyID) > 0 {
+		item.OwnerKeyID = ownerKeyID[0]
+	}
+	_, err = s.db.Exec(`INSERT INTO stored_files (id, filename, purpose, bytes, path, created_at, owner_key_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		item.ID, item.Filename, item.Purpose, item.Bytes, item.Path, item.CreatedAt, item.OwnerKeyID)
 	return item, err
 }
 
 // GetFile loads one file record.
 func (s *Store) GetFile(id string) (StoredFile, error) {
 	var item StoredFile
-	err := s.db.QueryRow(`SELECT id, filename, purpose, bytes, path, created_at FROM stored_files WHERE id = ?`, id).
-		Scan(&item.ID, &item.Filename, &item.Purpose, &item.Bytes, &item.Path, &item.CreatedAt)
+	err := s.db.QueryRow(`SELECT id, filename, purpose, bytes, path, created_at, owner_key_id FROM stored_files WHERE id = ?`, id).
+		Scan(&item.ID, &item.Filename, &item.Purpose, &item.Bytes, &item.Path, &item.CreatedAt, &item.OwnerKeyID)
 	if err == sql.ErrNoRows {
 		return StoredFile{}, ErrNotFound
 	}
@@ -457,7 +593,7 @@ func (s *Store) GetFile(id string) (StoredFile, error) {
 
 // ListFiles returns uploaded files, newest first.
 func (s *Store) ListFiles() ([]StoredFile, error) {
-	rows, err := s.db.Query(`SELECT id, filename, purpose, bytes, path, created_at FROM stored_files ORDER BY created_at DESC`)
+	rows, err := s.db.Query(`SELECT id, filename, purpose, bytes, path, created_at, owner_key_id FROM stored_files ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -465,7 +601,7 @@ func (s *Store) ListFiles() ([]StoredFile, error) {
 	out := []StoredFile{}
 	for rows.Next() {
 		var item StoredFile
-		if err := rows.Scan(&item.ID, &item.Filename, &item.Purpose, &item.Bytes, &item.Path, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Filename, &item.Purpose, &item.Bytes, &item.Path, &item.CreatedAt, &item.OwnerKeyID); err != nil {
 			return nil, err
 		}
 		out = append(out, item)
@@ -484,7 +620,7 @@ func (s *Store) DeleteFile(id string) (string, error) {
 }
 
 // CreateBatch inserts a job in the in_progress state.
-func (s *Store) CreateBatch(inputID, endpoint string) (Batch, error) {
+func (s *Store) CreateBatch(inputID, endpoint string, ownerKeyID ...string) (Batch, error) {
 	id, err := newID()
 	if err != nil {
 		return Batch{}, err
@@ -493,8 +629,11 @@ func (s *Store) CreateBatch(inputID, endpoint string) (Batch, error) {
 		ID: "batch_" + id, InputFileID: inputID, Endpoint: endpoint, Status: "in_progress",
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
-	_, err = s.db.Exec(`INSERT INTO batches (id, input_file_id, endpoint, status, created_at) VALUES (?, ?, ?, ?, ?)`,
-		item.ID, item.InputFileID, item.Endpoint, item.Status, item.CreatedAt)
+	if len(ownerKeyID) > 0 {
+		item.OwnerKeyID = ownerKeyID[0]
+	}
+	_, err = s.db.Exec(`INSERT INTO batches (id, input_file_id, endpoint, status, created_at, owner_key_id) VALUES (?, ?, ?, ?, ?, ?)`,
+		item.ID, item.InputFileID, item.Endpoint, item.Status, item.CreatedAt, item.OwnerKeyID)
 	return item, err
 }
 
@@ -508,8 +647,8 @@ func (s *Store) FinishBatch(id, status, outputID, errorID, counts string) error 
 // GetBatch loads one job.
 func (s *Store) GetBatch(id string) (Batch, error) {
 	var item Batch
-	err := s.db.QueryRow(`SELECT id, input_file_id, endpoint, status, output_file_id, error_file_id, request_counts, created_at, completed_at FROM batches WHERE id = ?`, id).
-		Scan(&item.ID, &item.InputFileID, &item.Endpoint, &item.Status, &item.OutputFileID, &item.ErrorFileID, &item.RequestCounts, &item.CreatedAt, &item.CompletedAt)
+	err := s.db.QueryRow(`SELECT id, input_file_id, endpoint, status, output_file_id, error_file_id, request_counts, created_at, completed_at, owner_key_id FROM batches WHERE id = ?`, id).
+		Scan(&item.ID, &item.InputFileID, &item.Endpoint, &item.Status, &item.OutputFileID, &item.ErrorFileID, &item.RequestCounts, &item.CreatedAt, &item.CompletedAt, &item.OwnerKeyID)
 	if err == sql.ErrNoRows {
 		return Batch{}, ErrNotFound
 	}

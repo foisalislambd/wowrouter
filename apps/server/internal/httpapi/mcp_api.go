@@ -12,7 +12,7 @@ import (
 )
 
 func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
-	keyID, ok := s.authorize(w, r)
+	keyID, ok := s.authorizeScope(w, r, "mcp")
 	if !ok {
 		return
 	}
@@ -65,6 +65,10 @@ func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, keyID string, i
 	case "list_providers", "provider_status", "search_models", "usage_today", "list_combos", "quota", "health", "compression_preview", "list_skills", "estimate_cost", "list_endpoints", "routing_strategies":
 		s.mcpLocal(w, r, id, call.Name, call.Arguments)
 	case "complete_chat":
+		if err := s.Store.CheckKeyScope(keyID, "chat"); err != nil {
+			writeJSON(w, http.StatusOK, mcpError(id, -32001, err.Error()))
+			return
+		}
 		model, _ := call.Arguments["model"].(string)
 		if model == "" {
 			model = "auto"
@@ -84,7 +88,7 @@ func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, keyID string, i
 		s.proxyChat(rec, req, "mcp", keyID)
 		writeJSON(w, http.StatusOK, mcpResult(id, mcpText(rec.buf.String())))
 	default:
-		if s.mcpToolCall(w, r, id, call.Name, call.Arguments) {
+		if s.mcpToolCall(w, r, keyID, id, call.Name, call.Arguments) {
 			return
 		}
 		writeJSON(w, http.StatusOK, mcpError(id, -32602, "unknown tool"))
@@ -204,7 +208,7 @@ func (s *Server) agentCard(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) a2a(w http.ResponseWriter, r *http.Request) {
-	keyID, ok := s.authorize(w, r)
+	keyID, ok := s.authorizeScope(w, r, "mcp")
 	if !ok {
 		return
 	}
@@ -229,6 +233,10 @@ func (s *Server) a2a(w http.ResponseWriter, r *http.Request) {
 			text = body.Params.Message.Parts[0].Text
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"message": map[string]any{"role": "agent", "parts": []any{map[string]string{"text": s.a2aSkill(body.Method, text)}}}})
+		return
+	}
+	if err := s.Store.CheckKeyScope(keyID, "chat"); err != nil {
+		writeOpenAIError(w, http.StatusForbidden, err.Error(), "permission_error", "scope_not_allowed")
 		return
 	}
 	var text strings.Builder

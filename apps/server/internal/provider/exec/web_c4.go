@@ -43,16 +43,18 @@ var (
 // matters is __Secure-1PSID (+ __Secure-1PSIDTS); a full Cookie header
 // is forwarded as-is.
 func geminiCookie(secret string) string {
-	cookie := pastedCookie(secret)
-	if cookie == "" {
-		// Separate fields, as OmniRoute also accepts.
-		var pairs []string
-		for _, name := range []string{"__Secure-1PSID", "__Secure-1PSIDTS", "__Secure-1PSIDCC"} {
-			if value := secretField(secret, name); value != "" {
-				pairs = append(pairs, name+"="+value)
-			}
+	// Separate fields, as OmniRoute also accepts. Check these first:
+	// pastedCookie returns raw JSON unchanged, which would otherwise
+	// shadow the field form.
+	var pairs []string
+	for _, name := range []string{"__Secure-1PSID", "__Secure-1PSIDTS", "__Secure-1PSIDCC"} {
+		if value := secretField(secret, name); value != "" {
+			pairs = append(pairs, name+"="+value)
 		}
-		cookie = strings.Join(pairs, "; ")
+	}
+	cookie := strings.Join(pairs, "; ")
+	if cookie == "" {
+		cookie = pastedCookie(secret)
 	}
 	if cookie != "" && !strings.Contains(cookie, "=") {
 		cookie = "__Secure-1PSID=" + cookie
@@ -221,7 +223,7 @@ func geminiWeb(ctx context.Context, model, secret string, body []byte) (int, str
 		query.Set("f.sid", sid)
 	}
 	form := geminiRequestBody(prompt, at)
-	status, raw, _, err := postRaw(ctx, geminiStreamURL+"?"+query.Encode(),
+	status, raw, _, err := postRaw(withLineDelta(ctx, cumulativeLineDelta(geminiStreamText)), geminiStreamURL+"?"+query.Encode(),
 		[]byte(form.Encode()), map[string]string{
 			"Content-Type":    "application/x-www-form-urlencoded;charset=UTF-8",
 			"User-Agent":      chromeUserAgent,
@@ -541,6 +543,7 @@ func cloudflarePlayground(ctx context.Context, model, secret string, body []byte
 		}
 	}
 	turn := &cfTurn{chatID: chatID}
+	emitter := &cumulativeEmitter{ctx: ctx}
 	for {
 		raw, err := ws.ReadMessage()
 		if err != nil {
@@ -553,6 +556,7 @@ func cloudflarePlayground(ctx context.Context, model, secret string, body []byte
 			return http.StatusBadGateway, "", fmt.Errorf("cloudflare playground socket closed early: %w", err)
 		}
 		done, turnErr := turn.feed(raw)
+		emitter.emit(turn.text.String())
 		if turnErr != nil {
 			return cfErrorStatus(turnErr), "", turnErr
 		}
@@ -603,6 +607,7 @@ func cfBrowserTurn(ctx context.Context, frames [][]byte, chatID string) (int, st
 		return http.StatusBadGateway, "", err
 	}
 	turn := &cfTurn{chatID: chatID}
+	emitter := &cumulativeEmitter{ctx: ctx}
 	consumed := 0
 	deadline := time.Now().Add(120 * time.Second)
 	for time.Now().Before(deadline) {
@@ -622,6 +627,7 @@ func cfBrowserTurn(ctx context.Context, frames [][]byte, chatID string) (int, st
 			for _, frame := range snapshot.Frames {
 				consumed++
 				done, turnErr := turn.feed([]byte(frame))
+				emitter.emit(turn.text.String())
 				if turnErr != nil {
 					return cfErrorStatus(turnErr), "", turnErr
 				}

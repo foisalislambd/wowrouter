@@ -13,6 +13,7 @@ import (
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8787", "local address to listen on")
+	allowRemote := flag.Bool("allow-remote", false, "allow a non-loopback -addr (requires a panel password and a router API key)")
 	dataDir := flag.String("data", "", "directory for the SQLite database and secret key")
 	webDir := flag.String("web", "", "built panel directory")
 	flag.Parse()
@@ -21,9 +22,10 @@ func main() {
 	defer stop()
 
 	if err := app.Run(ctx, app.Options{
-		Addr:    *addr,
-		DataDir: *dataDir,
-		WebDir:  *webDir,
+		Addr:        *addr,
+		DataDir:     *dataDir,
+		WebDir:      *webDir,
+		AllowRemote: *allowRemote,
 	}); err != nil {
 		log.Fatal(err)
 	}

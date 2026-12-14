@@ -2,7 +2,7 @@ import { PanelPageHeader } from "@/components/layout/panel-page-header";
 import { DangerButton, EmptyState, useToast } from "@/components/ui/feedback";
 import { PageTabs, routeTabs } from "@/components/ui/page-tabs";
 import { ModelPicker } from "@/components/model-picker";
-import { deleteFallback, listActiveModels, listFallbacks, saveFallback, type FallbackChain, type Model, type StrategyConfig } from "@/lib/api";
+import { deleteFallback, listActiveModels, listFallbacks, saveFallback, type FallbackChain, type Model, type RoutingRule, type StrategyConfig } from "@/lib/api";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
 const multiModel = new Set(["fusion", "pipeline", "jev", "judge"]);
@@ -33,13 +33,23 @@ const strategies = [
   { id: "cache-optimized", label: "Cache", detail: "Prefer models that have been answering quickly, which keeps a stable prefix warm." },
   { id: "lkgp", label: "Last known good", detail: "Prefer models with fewer recent errors." },
   { id: "latency", label: "Latency", detail: "Prefer the lowest recent latency. Models with no samples wait." },
+  { id: "rules", label: "Rules", detail: "First matching rule wins. Rules match the request (query text, reasoning need, minimum context, price cap) and prefer cheapest, fastest, largest-context, or reasoning models. No match falls back to balanced ranking. Set the rules JSON below." },
+  { id: "eco", label: "Eco", detail: "Prefer lower price and a lower carbon proxy (blended price, reasoning, context size). Reasoning models are penalized for simple requests." },
+  { id: "sla-aware", label: "SLA aware", detail: "Prefer models inside the latency budget with few errors. Models over budget wait behind every in-budget model. Set the budget below." },
+  { id: "nadir", label: "Nadir", detail: "Balanced multi-objective ranking: distance from the ideal (cheapest, fastest, no errors, largest context), with the worst single objective counted extra." },
+  { id: "decision", label: "Decision", detail: "Weighted decision matrix over cost, latency, reliability, context, and reasoning capability." },
 ];
 
 const autos = [
-  ["auto", "Balance price, recent speed, errors, and context."],
+  ["auto", "Balance price, recent speed, errors, and context. Same as auto/balanced."],
   ["auto/coding", "Prefer reasoning models and a long context."],
   ["auto/fast", "Prefer models that have been answering quickly."],
   ["auto/cheap", "Prefer the lowest catalog price."],
+  ["auto/rules", "Apply the routing rules from Routing → Settings & pools; first match wins."],
+  ["auto/eco", "Prefer lower price and a lower carbon proxy; reasoning is penalized for simple requests."],
+  ["auto/sla-aware", "Prefer models inside the latency budget (default 2000 ms) with few errors."],
+  ["auto/nadir", "Balanced multi-objective ranking across cost, latency, errors, and context."],
+  ["auto/decision", "Weighted decision matrix over cost, latency, reliability, context, and reasoning."],
 ];
 
 export default function FallbackPage() {
@@ -53,6 +63,9 @@ export default function FallbackPage() {
   const [judge, setJudge] = useState("");
   const [templates, setTemplates] = useState<Record<string, string>>({});
   const [timeoutSec, setTimeoutSec] = useState(120);
+  const [rulesText, setRulesText] = useState("");
+  const [slaBudgetMs, setSlaBudgetMs] = useState(0);
+  const [accountPool, setAccountPool] = useState("");
   const [maxParallel, setMaxParallel] = useState(4);
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
@@ -85,21 +98,32 @@ export default function FallbackPage() {
     setBusy(true);
     setError("");
     try {
-      const config: StrategyConfig | undefined = multiModel.has(strategy)
-        ? {
-            ...(strategy === "fusion" ? { synthesizerModel: synthesizer } : {}),
-            ...(strategy === "judge" ? { judgeModel: judge } : {}),
-            ...(strategy === "pipeline" ? { stepTemplates: picked.map((id) => templates[id] ?? "") } : {}),
-            timeoutMs: Math.max(1, timeoutSec) * 1000,
-            maxParallel: Math.max(1, maxParallel),
-          }
-        : undefined;
+      let rules: RoutingRule[] | undefined;
+      if (strategy === "rules" && rulesText.trim()) {
+        const parsed: unknown = JSON.parse(rulesText);
+        if (!Array.isArray(parsed)) throw new Error('Rules must be a JSON array, for example [{"when":{"queryContains":"code"},"prefer":"reasoning"}].');
+        rules = parsed as RoutingRule[];
+      }
+      const config: StrategyConfig = {
+        ...(multiModel.has(strategy)
+          ? {
+              ...(strategy === "fusion" ? { synthesizerModel: synthesizer } : {}),
+              ...(strategy === "judge" ? { judgeModel: judge } : {}),
+              ...(strategy === "pipeline" ? { stepTemplates: picked.map((id) => templates[id] ?? "") } : {}),
+              timeoutMs: Math.max(1, timeoutSec) * 1000,
+              maxParallel: Math.max(1, maxParallel),
+            }
+          : {}),
+        ...(rules ? { rules } : {}),
+        ...(strategy === "sla-aware" && slaBudgetMs > 0 ? { slaBudgetMs } : {}),
+        ...(accountPool.trim() ? { accountPool: accountPool.trim() } : {}),
+      };
       const saved = await saveFallback(
         name.trim(),
         picked,
         strategy,
         picked.map((id) => weights[id] || 1),
-        config,
+        Object.keys(config).length ? config : undefined,
       );
       setChains((current) => [saved, ...current.filter((item) => item.id !== saved.id)]);
       setName("");
@@ -107,6 +131,9 @@ export default function FallbackPage() {
       setWeights({});
       setSynthesizer("");
       setJudge("");
+      setRulesText("");
+      setSlaBudgetMs(0);
+      setAccountPool("");
       setTemplates({});
       setQuery("");
       toast("Combo saved");
@@ -241,6 +268,29 @@ export default function FallbackPage() {
             </label>
           </div>
         )}
+        {strategy === "rules" && (
+          <label className="block text-sm text-gray-700 dark:text-gray-200">
+            Rules (JSON array, first match wins)
+            <textarea
+              value={rulesText}
+              onChange={(event) => setRulesText(event.target.value)}
+              rows={4}
+              placeholder={'[{"when":{"queryContains":"code"},"prefer":"reasoning"},{"when":{},"prefer":"cheapest"}]'}
+              className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-mono text-xs outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
+            />
+            <span className="mt-1 block text-xs text-gray-500">when: minContext, reasoning, queryContains, maxInputPrice. prefer: cheapest, fastest, largest-context, or reasoning. An empty when is a catch-all.</span>
+          </label>
+        )}
+        {strategy === "sla-aware" && (
+          <label className="block text-sm text-gray-700 dark:text-gray-200">
+            Latency budget (ms, 0 = server default 2000)
+            <input type="number" min={0} max={600000} value={slaBudgetMs} onChange={(event) => setSlaBudgetMs(Number(event.target.value))} className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white" />
+          </label>
+        )}
+        <label className="block text-sm text-gray-700 dark:text-gray-200">
+          Account pool (optional)
+          <input value={accountPool} onChange={(event) => setAccountPool(event.target.value)} placeholder="Pool name from Routing → Settings & pools" className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white" />
+        </label>
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -304,6 +354,9 @@ export default function FallbackPage() {
     setWeights(Object.fromEntries(chain.models.map((id, index) => [id, chain.weights?.[index] ?? 1])));
     setSynthesizer(chain.config?.synthesizerModel ?? "");
     setJudge(chain.config?.judgeModel ?? "");
+    setRulesText(chain.config?.rules?.length ? JSON.stringify(chain.config.rules, null, 2) : "");
+    setSlaBudgetMs(chain.config?.slaBudgetMs ?? 0);
+    setAccountPool(chain.config?.accountPool ?? "");
     setTemplates(Object.fromEntries(chain.models.map((id, index) => [id, chain.config?.stepTemplates?.[index] ?? ""])));
     if (chain.config?.timeoutMs) setTimeoutSec(Math.round(chain.config.timeoutMs / 1000));
     if (chain.config?.maxParallel) setMaxParallel(chain.config.maxParallel);
@@ -323,7 +376,7 @@ export default function FallbackPage() {
 }
 
 function labelFor(strategy: string) {
-  return strategies.find((item) => item.id === strategy)?.label ?? "Priority";
+  return strategies.find((item) => item.id === strategy)?.label ?? strategy;
 }
 
 function configSummary(chain: FallbackChain) {
@@ -333,6 +386,9 @@ function configSummary(chain: FallbackChain) {
   if (config.synthesizerModel) parts.push(`synthesizer ${config.synthesizerModel}`);
   if (config.judgeModel) parts.push(`judge ${config.judgeModel}`);
   if (config.maxParallel) parts.push(`max ${config.maxParallel} parallel`);
+  if (config.rules?.length) parts.push(`${config.rules.length} rule${config.rules.length === 1 ? "" : "s"}`);
+  if (config.slaBudgetMs) parts.push(`SLA ${config.slaBudgetMs} ms`);
+  if (config.accountPool) parts.push(`pool ${config.accountPool}`);
   if (config.timeoutMs) parts.push(`${Math.round(config.timeoutMs / 1000)}s timeout`);
   return parts.length ? ` · ${parts.join(" · ")}` : "";
 }

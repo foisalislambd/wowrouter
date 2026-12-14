@@ -964,7 +964,11 @@ func syntxWeb(ctx context.Context, model, secret string, body []byte) (int, stri
 		return 0, "", err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	raw := streamBody(ctx, resp.Body, resp.StatusCode, 8<<20, func(line string) {
+		if delta, err := b3SyntxSSEText([]byte(line)); err == nil {
+			emitDelta(ctx, delta)
+		}
+	})
 	if resp.StatusCode >= 400 {
 		return resp.StatusCode, "", fmt.Errorf("syntx stream returned HTTP %d: %s", resp.StatusCode, clip(raw))
 	}

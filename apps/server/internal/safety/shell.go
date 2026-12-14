@@ -86,6 +86,7 @@ func RunShell(ctx context.Context, allow []string, binary string, args []string,
 
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, filepath.Clean(binary), args...)
+	cmd.Env = shellEnv()
 	var stdout, stderr cappedBuffer
 	stdout.cap = maxShellOutput
 	stderr.cap = maxShellOutput
@@ -111,4 +112,26 @@ func RunShell(ctx context.Context, allow []string, binary string, args []string,
 		return result, runErr
 	}
 	return result, nil
+}
+
+// shellEnv is the environment for an allow-listed shell command: the
+// process environment minus anything credential-shaped, so running
+// e.g. /usr/bin/env cannot print API keys the server was started with.
+func shellEnv() []string {
+	out := []string{}
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		upper := strings.ToUpper(name)
+		secret := false
+		for _, marker := range []string{"KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "AUTH", "COOKIE", "SESSION"} {
+			if strings.Contains(upper, marker) {
+				secret = true
+				break
+			}
+		}
+		if !secret {
+			out = append(out, entry)
+		}
+	}
+	return out
 }

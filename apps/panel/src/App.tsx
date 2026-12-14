@@ -3,6 +3,7 @@ import { ToastProvider } from "@/components/ui/feedback";
 import { PanelShell } from "@/components/layout/panel-shell";
 import { SidebarProvider } from "@/context/sidebar-context";
 import { getSession } from "@/lib/api";
+import { I18nProvider, useI18n } from "@/lib/i18n";
 import ActivityPage from "@/pages/ActivityPage";
 import ActivityDetailPage from "@/pages/ActivityDetailPage";
 import ClientsPage from "@/pages/ClientsPage";
@@ -38,16 +39,19 @@ import {
   WebhooksPage,
 } from "@/pages/ParityPages";
 import PlaygroundPage from "@/pages/PlaygroundPage";
+import ProviderNodesPage from "@/pages/ProviderNodesPage";
 import ProviderPage from "@/pages/ProviderPage";
 import ProvidersPage from "@/pages/ProvidersPage";
+import RoutingSettingsPage from "@/pages/RoutingSettingsPage";
 import SettingsPage from "@/pages/SettingsPage";
 import UsagePage from "@/pages/UsagePage";
 import { useEffect, useState, type ReactNode } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 
 export default function App() {
   return (
     <ThemeProvider>
+      <I18nProvider>
       <ToastProvider>
       <BrowserRouter>
         <AuthGate>
@@ -58,6 +62,14 @@ export default function App() {
                 <Route path="/providers" element={<ProvidersPage />} />
                 <Route path="/providers/services" element={<ServicesPage />} />
                 <Route path="/dashboard/providers/services" element={<Navigate to="/providers/services" replace />} />
+                <Route path="/providers/custom" element={<ProviderNodesPage />} />
+                {/* OmniRoute-style paths: /dashboard/providers/chatgpt/connect is its
+                    ChatGPT connect page; here that is the "chatgpt" provider page
+                    (oauth category in the catalog). Generic forms map the same way. */}
+                <Route path="/dashboard/providers/chatgpt/connect" element={<Navigate to="/providers/chatgpt" replace />} />
+                <Route path="/dashboard/providers/:slug/connect" element={<ProviderConnectRedirect />} />
+                <Route path="/dashboard/*" element={<DashboardRedirect />} />
+                <Route path="/dashboard" element={<Navigate to="/" replace />} />
                 <Route path="/providers/:slug" element={<ProviderPage />} />
                 <Route path="/keys" element={<KeysPage />} />
                 <Route path="/playground" element={<PlaygroundPage />} />
@@ -66,6 +78,7 @@ export default function App() {
                 <Route path="/usage" element={<UsagePage />} />
                 <Route path="/fallback" element={<Navigate to="/routing" replace />} />
                 <Route path="/routing" element={<FallbackPage />} />
+                <Route path="/routing/settings" element={<RoutingSettingsPage />} />
                 <Route path="/clients" element={<ClientsPage />} />
                 <Route path="/memory" element={<MemoryPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
@@ -102,11 +115,13 @@ export default function App() {
         </AuthGate>
       </BrowserRouter>
       </ToastProvider>
+      </I18nProvider>
     </ThemeProvider>
   );
 }
 
 function AuthGate({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
   const [ready, setReady] = useState(false);
   const [locked, setLocked] = useState(false);
 
@@ -131,10 +146,25 @@ function AuthGate({ children }: { children: ReactNode }) {
   }, []);
 
   if (!ready) {
-    return <p className="p-6 text-sm text-gray-500">Loading…</p>;
+    return <p className="p-6 text-sm text-gray-500">{t("common.loading")}</p>;
   }
   if (locked) {
     return <LoginPage onSuccess={() => setLocked(false)} />;
   }
   return children;
+}
+
+/** /dashboard/providers/<slug>/connect -> /providers/<slug> (query preserved). */
+function ProviderConnectRedirect() {
+  const { slug = "" } = useParams();
+  const { search } = useLocation();
+  return <Navigate to={`/providers/${slug}${search}`} replace />;
+}
+
+/** Any other OmniRoute-style /dashboard/<path> -> /<path> (query preserved). */
+function DashboardRedirect() {
+  const params = useParams();
+  const { search } = useLocation();
+  const rest = (params["*"] ?? "").replace(/^\/+/, "");
+  return <Navigate to={`/${rest}${search}`} replace />;
 }

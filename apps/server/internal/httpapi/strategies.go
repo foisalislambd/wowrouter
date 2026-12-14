@@ -99,10 +99,16 @@ func (s *Server) runCapturedRoute(ctx context.Context, r *http.Request, source, 
 	if err := s.Store.RejectIfTeamBudget(keyID); err != nil {
 		return logSkip(http.StatusTooManyRequests, err.Error())
 	}
-	sub := *r
-	sub = *sub.WithContext(ctx)
+	// Clone (deep-copies Header/URL) so parallel panel members never
+	// share mutable request state with each other or the parent.
+	sub := r.Clone(ctx)
 	rec := newCapture()
-	done := s.dispatchChat(rec, &sub, source, keyID, route, forceStream(body, false), started, true)
+	done := s.dispatchChat(rec, sub, source, keyID, route, forceStream(body, false), started, true)
+	if rec.overflow {
+		result.Status = http.StatusBadGateway
+		result.Err = "upstream response too large to buffer"
+		return result
+	}
 	result.Payload = rec.buf.Bytes()
 	result.Status = rec.Code
 	if result.Status == 0 {
@@ -681,6 +687,36 @@ func (s *Server) execComboRef(w http.ResponseWriter, r *http.Request, source, ke
 	child, err := s.Store.ResolvePlan(ref)
 	if err != nil {
 		return capturedResult{Status: http.StatusBadRequest, Err: err.Error()}
+	}
+	// Nested combo: the parent ask was already allow-list checked, but
+	// the child's routes/synthesizer/judge must still respect the key's
+	// provider allow-list (filterPlanForKey with the child ref as asked
+	// would wrongly demand the ref itself be in the model allow-list).
+	if keyID != "" {
+		if policy, perr := s.Store.KeyPolicyFor(keyID); perr == nil {
+			kept := child.Routes[:0]
+			for _, route := range child.Routes {
+				if policy.ProviderAllowed(route.Model.ProviderSlug) {
+					kept = append(kept, route)
+				}
+			}
+			child.Routes = kept
+			for _, hop := range child.Pipeline {
+				if hop.Model && !policy.ProviderAllowed(hop.Route.Model.ProviderSlug) {
+					return capturedResult{Status: http.StatusForbidden, Err: store.ErrKeyProviderNotAllowed.Error()}
+				}
+			}
+			for _, aux := range []*store.Route{child.Synthesizer, child.Judge} {
+				if aux != nil && (!policy.ProviderAllowed(aux.Model.ProviderSlug) || !policy.ModelAllowed(aux.Model.ID)) {
+					return capturedResult{Status: http.StatusForbidden, Err: store.ErrKeyProviderNotAllowed.Error()}
+				}
+			}
+			if len(child.Routes) == 0 && len(child.Pipeline) == 0 {
+				return capturedResult{Status: http.StatusForbidden, Err: store.ErrKeyProviderNotAllowed.Error()}
+			}
+		} else {
+			return capturedResult{Status: http.StatusInternalServerError, Err: perr.Error()}
+		}
 	}
 	ctx := withSubcallNote(r.Context(), note+" combo-ref "+ref)
 	childReq := r.WithContext(ctx)

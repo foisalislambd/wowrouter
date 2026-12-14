@@ -62,6 +62,10 @@ func TestParityPagesAndChaos(t *testing.T) {
 func getJSON(t *testing.T, server *Server, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, path, nil)
+	// Panel API reads require a literal loopback Host (DNS-rebinding
+	// guard); these tests exercise the local panel, like postJSON.
+	req.Host = "127.0.0.1"
+	req.RemoteAddr = "127.0.0.1:1234"
 	rec := httptest.NewRecorder()
 	server.Handler().ServeHTTP(rec, req)
 	return rec

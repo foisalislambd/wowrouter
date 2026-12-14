@@ -755,7 +755,7 @@ FROM request_logs`
 }
 
 func (s *Store) ListBatches() ([]Batch, error) {
-	rows, err := s.db.Query(`SELECT id, input_file_id, endpoint, status, output_file_id, error_file_id, request_counts, created_at, completed_at FROM batches ORDER BY created_at DESC`)
+	rows, err := s.db.Query(`SELECT id, input_file_id, endpoint, status, output_file_id, error_file_id, request_counts, created_at, completed_at, owner_key_id FROM batches ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -763,7 +763,7 @@ func (s *Store) ListBatches() ([]Batch, error) {
 	out := []Batch{}
 	for rows.Next() {
 		var item Batch
-		if err := rows.Scan(&item.ID, &item.InputFileID, &item.Endpoint, &item.Status, &item.OutputFileID, &item.ErrorFileID, &item.RequestCounts, &item.CreatedAt, &item.CompletedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.InputFileID, &item.Endpoint, &item.Status, &item.OutputFileID, &item.ErrorFileID, &item.RequestCounts, &item.CreatedAt, &item.CompletedAt, &item.OwnerKeyID); err != nil {
 			return nil, err
 		}
 		out = append(out, item)

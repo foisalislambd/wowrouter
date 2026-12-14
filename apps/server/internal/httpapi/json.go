@@ -15,13 +15,13 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 
 func writeAPIError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, map[string]string{"error": message})
+	writeJSON(w, status, map[string]string{"error": scrubSecrets(message)})
 }
 
 func writeOpenAIError(w http.ResponseWriter, status int, message, typ, code string) {
 	writeJSON(w, status, map[string]any{
 		"error": map[string]string{
-			"message": message,
+			"message": scrubSecrets(message),
 			"type":    typ,
 			"code":    code,
 		},

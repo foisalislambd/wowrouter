@@ -184,10 +184,7 @@ func b1Do(req *http.Request, limit int64) (int, http.Header, []byte, error) {
 		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit))
-	if err != nil {
-		return resp.StatusCode, resp.Header, nil, err
-	}
+	raw := streamDoBody(req.Context(), resp.Body, resp.StatusCode, limit)
 	return resp.StatusCode, resp.Header, raw, nil
 }
 
@@ -421,7 +418,7 @@ func lmarenaWeb(ctx context.Context, model, secret string, body []byte) (int, st
 	if cx := b1Field(fields, "cx"); cx != "" {
 		payload["cx"] = cx
 	}
-	status, _, raw, err := b1PostJSON(ctx, b1ArenaStreamURL, payload, func(req *http.Request) {
+	status, _, raw, err := b1PostJSON(withLineDelta(ctx, func(line string) string { t, _ := b1ArenaText([]byte(line)); return t }), b1ArenaStreamURL, payload, func(req *http.Request) {
 		browserHeaders(req, b1ArenaBase)
 		req.Header.Set("Accept", "text/event-stream")
 		req.Header.Set("Cache-Control", "no-cache")
@@ -1295,7 +1292,7 @@ func maxaiWeb(ctx context.Context, model, secret string, body []byte) (int, stri
 		}
 	}
 	chatBody := b1MaxaiChatBody(b1UUID(), text, modelName, constants, b1MaxaiImages(messages), docList)
-	status, _, raw, err := b1PostJSON(ctx, b1MaxaiBase+b1MaxaiChatPath, chatBody, func(req *http.Request) {
+	status, _, raw, err := b1PostJSON(withLineDelta(ctx, cumulativeLineDelta(b1MaxaiText)), b1MaxaiBase+b1MaxaiChatPath, chatBody, func(req *http.Request) {
 		b1MaxaiStaticHeaders(req)
 		_ = b1MaxaiSignedHeaders(req, b1MaxaiChatPath, cred.userID, cred.deviceID, constants)
 		req.Header.Set("Authorization", "Bearer "+accessToken)

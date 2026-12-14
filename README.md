@@ -2,7 +2,7 @@
 
 WowRouter is a local AI router. It runs on your computer, keeps provider keys in a local database, and gives Cursor and other tools one OpenAI-compatible address.
 
-The router listens only on this machine, at `http://127.0.0.1:8787`. Nothing in the app is written to be reached from another computer.
+The router listens only on this machine by default, at `http://127.0.0.1:8787`. Reaching it from another computer is opt-in and needs a panel password plus a router API key; see [docs/remote.md](docs/remote.md).
 
 | What you open | Address |
 | --- | --- |
@@ -38,6 +38,8 @@ docker run -d --name wowrouter \
 ```
 
 The same image is also `foisalislambd/airoute`, `ghcr.io/foisalislambd/wowrouter`, and `ghcr.io/foisalislambd/airoute`. Details are in [docs/docker.md](docs/docker.md).
+
+Packaging for other setups is in the repo root: `flake.nix` builds the Go server with Nix (the panel is still built with npm) and `fly.toml` deploys the Docker image to Fly.io. Both are covered in [docs/docker.md](docs/docker.md), including the browser-enabled image variant (`Dockerfile.browser`, built locally, not published as a tag).
 
 ## First setup
 
@@ -112,6 +114,26 @@ docker build -f Dockerfile.browser --build-arg BASE_IMAGE=wowrouter -t wowrouter
 
 Other provider environment variables: `BLACKBOX_WEB_VALIDATED_TOKEN`, `COMMAND_CODE_VERSION`, `TWINMIND_FIREBASE_API_KEY`, `AUGGIE_BIN`, `CODEX_BIN`, `CLI_DEVIN_BIN`, `CLI_DEVIN_AGENTIC_BIN`, `DEVIN_AGENTIC_HOME`, `ZCODE_BIN`, and `QWENWORK_ENTERPRISE_HOST`. Kilo Code device sign-in needs no OAuth client id; pasting a Kilo API key from app.kilo.ai also works.
 
+## Environment variables
+
+All of these are optional. Panel/Settings values override the guardrail defaults; the rest are read at startup or when the feature runs.
+
+| Variable | Effect |
+| --- | --- |
+| `WOWROUTER_ALLOW_REMOTE=1` | Allow a non-loopback `--addr` (same as `--allow-remote`). Startup still refuses unless a panel password (or OIDC) is set and at least one router API key exists. See [docs/remote.md](docs/remote.md). |
+| `WOWROUTER_CLOUDFLARED_BIN`, `WOWROUTER_TAILSCALE_BIN`, `WOWROUTER_NGROK_BIN` | Path to the tunnel binary, instead of looking up `cloudflared` / `tailscale` / `ngrok` on `PATH`. WowRouter never downloads tunnel binaries. |
+| `WOWROUTER_SYNC_PASSPHRASE` | Passphrase for `wowrouter sync export` / `sync import`, instead of `--passphrase`. The bundle is encrypted (PBKDF2-SHA256 + AES-256-GCM) and never contains provider or router keys. |
+| `WOWROUTER_STRICT_ZERO_COST=1` | Force STRICT_ZERO_COST routing on regardless of the saved routing setting: only zero-cost models are eligible. |
+| `WOWROUTER_PROMPT_EMULATE_TOOLS=0` | Turn off prompt-based tool-call emulation for text-only (web-login/local) executors. It is on by default; any value other than `1`/`true`/`on`/`yes` disables it. |
+| `PII_REDACTION_ENABLED`, `PII_RESPONSE_SANITIZATION` | Guardrail defaults: mask PII in chat requests / responses. Both off by default. |
+| `CREDENTIAL_REDACTION_ENABLED` | Guardrail default: mask credentials in chat requests and responses. Off by default. |
+| `INJECTION_GUARD_MODE` (or `INPUT_SANITIZER_MODE`) | Prompt-injection guardrail default mode: `warn` (default), `block`, `log`, or `off`. `INPUT_SANITIZER_ENABLED=0` forces `off`. |
+| `INPUT_SANITIZER_BLOCK_THRESHOLD` (or `INJECTION_GUARD_BLOCK_THRESHOLD`) | Lowest injection severity that blocks in `block` mode: `low`, `medium`, or `high` (default). |
+| `DARIO_HOST`, `DARIO_PORT` | Where the local Dario proxy (`dario` provider) listens; defaults `127.0.0.1` and `3456`. A base URL pasted on the provider page wins. |
+| `GITLAB_INSTANCE_URL` | Self-hosted GitLab instance for the `gitlab` / `gitlab-duo` providers, instead of `gitlab.com`. A `baseUrl` in the saved credential JSON wins. |
+| `WOWROUTER_OIDC_ALLOWED_EMAILS`, `WOWROUTER_OIDC_ALLOWED_SUBJECTS` | Comma-separated OIDC sign-in allow-list (emails, `*@domain` allowed, and/or `sub` values), unioned with the list saved in Settings. Enabling OIDC requires a non-empty allow-list from Settings or these variables; anyone else the issuer authenticates is rejected at the callback. |
+| `WOWROUTER_PRICING_URL` | Pricing JSON fetched by the MCP `sync_pricing` tool when no `url` argument is given; defaults to LiteLLM's public model-prices file. |
+
 Multi-model combos: **fusion** (parallel models + synthesizer), **pipeline** (chained steps with prompt templates), and **jev** (parallel candidates + judge) are configured in Routing, the CLI, or MCP.
 
 Safety-gated features (MITM capture, allow-list relay/embedded services, local-folder plugins, allow-listed shell launch, local radar/leaderboard) are **off by default** in Settings, localhost-bound unless you change the bind address, and protected by the panel password when that is on.
@@ -161,7 +183,7 @@ That folder holds `airoute.db`, `secret.key`, and, for the desktop app, `desktop
 
 Deleting the folder removes keys, logs, and settings. Keep a copy of `secret.key` with the database if you move the folder. One without the other cannot decrypt provider keys.
 
-The server rejects a listen address that is not a loopback address (`127.0.0.1`, `localhost`, or `::1`).
+The server rejects a non-loopback listen address unless remote use is explicitly enabled (`--allow-remote` or `WOWROUTER_ALLOW_REMOTE=1`) with a panel password and at least one router API key; see [docs/remote.md](docs/remote.md).
 
 ## Develop
 

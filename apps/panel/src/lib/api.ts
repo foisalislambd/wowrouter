@@ -16,6 +16,7 @@ export type Provider = {
   oauthFlow?: string
   connectKind?: string
   accountCount: number
+  custom?: boolean
   activeModels: number
   totalModels: number
   updatedAt: string
@@ -52,15 +53,26 @@ export type Model = {
   active: boolean
 }
 
-export type RouterKey = {
+export type KeyPolicy = {
+  scopes: string[]
+  allowedModels: string[]
+  allowedProviders: string[]
+  rpmLimit: number | null
+  tpmLimit: number | null
+  expiresAt: string | null
+  monthlyBudgetUsd: number | null
+}
+
+export type RouterKey = KeyPolicy & {
   id: string
   name: string
   prefix: string
   createdAt: string
   lastUsedAt: string | null
-  monthlyBudgetUsd: number | null
   monthSpendUsd: number
 }
+
+export type KeyTemplate = { id: string; name: string; policy: KeyPolicy; createdAt: string }
 
 export type CreatedKey = RouterKey & { secret: string }
 
@@ -229,6 +241,75 @@ export function pollDeviceLogin(slug: string) {
   })
 }
 
+export type ProviderNode = {
+  id: string
+  name: string
+  slug: string
+  protocol: "openai" | "anthropic"
+  baseUrl: string
+  hasApiKey: boolean
+  apiKeyHint: string
+  models: string[]
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export type ProviderNodeInput = {
+  name?: string
+  slug?: string
+  protocol?: string
+  baseUrl?: string
+  apiKey?: string
+  models?: string[]
+  enabled?: boolean
+}
+
+export function listProviderNodes() {
+  return request<{ nodes: ProviderNode[] }>("/api/provider-nodes")
+}
+
+export function createProviderNode(body: ProviderNodeInput) {
+  return request<ProviderNode>("/api/provider-nodes", {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
+}
+
+export function updateProviderNode(id: string, body: ProviderNodeInput) {
+  return request<ProviderNode>(`/api/provider-nodes/${id}`, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  })
+}
+
+export function deleteProviderNode(id: string) {
+  return request<void>(`/api/provider-nodes/${id}`, { method: "DELETE" })
+}
+
+export type ProviderNodeTest = {
+  ok: boolean
+  latencyMs: number
+  model?: string
+  reply?: string
+  upstreamModels?: number
+  models?: string[]
+}
+
+export function testProviderNode(id: string, body?: { model?: string; prompt?: string }) {
+  return request<ProviderNodeTest>(`/api/provider-nodes/${id}/test`, {
+    method: "POST",
+    body: JSON.stringify(body ?? {}),
+  })
+}
+
+export function discoverProviderNodeModels(id: string) {
+  return request<{ node: ProviderNode; discovered: string[]; models: number; latencyMs: number }>(
+    `/api/provider-nodes/${id}/models/discover`,
+    { method: "POST", body: JSON.stringify({}) },
+  )
+}
+
 export function testProvider(slug: string, body: { apiKey?: string; baseUrl?: string; accountId?: string; prompt?: string; model?: string }) {
   return request<{ ok: boolean; upstreamModels?: number; status?: number; reply?: string }>(`/api/providers/${slug}/test`, {
     method: "POST",
@@ -306,11 +387,27 @@ export function listKeys() {
   return request<{ keys: RouterKey[] }>("/api/keys")
 }
 
-export function createKey(name: string, monthlyBudgetUsd?: number) {
+export function createKey(name: string, policy?: Partial<KeyPolicy>, templateId?: string) {
   return request<CreatedKey>("/api/keys", {
     method: "POST",
-    body: JSON.stringify({ name, monthlyBudgetUsd: monthlyBudgetUsd && monthlyBudgetUsd > 0 ? monthlyBudgetUsd : undefined }),
+    body: JSON.stringify({ name, ...policy, templateId: templateId || undefined }),
   })
+}
+
+export function updateKey(id: string, name: string, policy: Partial<KeyPolicy>) {
+  return request<RouterKey>(`/api/keys/${id}`, { method: "PUT", body: JSON.stringify({ name, ...policy }) })
+}
+
+export function listKeyTemplates() {
+  return request<{ templates: KeyTemplate[]; scopes: string[] }>("/api/key-templates")
+}
+
+export function createKeyTemplate(name: string, policy: Partial<KeyPolicy>) {
+  return request<KeyTemplate>("/api/key-templates", { method: "POST", body: JSON.stringify({ name, ...policy }) })
+}
+
+export function deleteKeyTemplate(id: string) {
+  return request<void>(`/api/key-templates/${id}`, { method: "DELETE" })
 }
 
 export function deleteKey(id: string) {
@@ -408,6 +505,10 @@ export type OIDCSettings = {
   issuer: string
   clientId: string
   hasSecret: boolean
+  allowedEmails: string[]
+  allowedSubjects: string[]
+  allowListConfigured: boolean
+  envAllowList: boolean
 }
 
 /** Safety-gated features. Every toggle is off by default on the server. */
@@ -623,7 +724,7 @@ export function saveFeatures(body: Features) {
   return request<Features>("/api/settings/features", { method: "PUT", body: JSON.stringify(body) })
 }
 
-export function saveOIDC(body: { enabled: boolean; issuer: string; clientId: string; clientSecret?: string }) {
+export function saveOIDC(body: { enabled: boolean; issuer: string; clientId: string; clientSecret?: string; allowedEmails: string[]; allowedSubjects: string[] }) {
   return request<OIDCSettings & { redirectUrl: string }>("/api/settings/oidc", {
     method: "PUT",
     body: JSON.stringify(body),
@@ -679,6 +780,14 @@ export type StrategyConfig = {
   stepTemplates?: string[]
   timeoutMs?: number
   maxParallel?: number
+  maxRetries?: number
+  retryDelayMs?: number
+  /** Configures the "rules" strategy; first matching rule wins. */
+  rules?: RoutingRule[]
+  /** Latency budget for "sla-aware"; 0/absent means the server default (2000). */
+  slaBudgetMs?: number
+  /** Account pool name (see routing pools) pinned at plan resolution. */
+  accountPool?: string
 }
 
 export type FallbackChain = {
@@ -890,4 +999,393 @@ export function formatPrice(value: number) {
     minimumFractionDigits: value < 1 ? 2 : 0,
     maximumFractionDigits: 2,
   })}`
+}
+
+export interface GuardrailConfig {
+  enabled: boolean
+  maskPiiRequest: boolean
+  maskPiiResponse: boolean
+  maskCredentialsRequest: boolean
+  maskCredentialsResponse: boolean
+  injectionMode: "off" | "warn" | "log" | "block"
+  injectionThreshold: "low" | "medium" | "high"
+  customPatterns?: string[]
+  piiTypes?: string[]
+  customPiiRules?: { name: string; pattern: string; replacement: string }[]
+}
+
+export type GuardrailOverride = Partial<GuardrailConfig>
+
+export async function getGuardrails(): Promise<{ settings: GuardrailConfig; piiTypes: string[] }> {
+  return request("/api/guardrails/settings")
+}
+
+export async function saveGuardrails(settings: GuardrailConfig) {
+  return request<{ settings: GuardrailConfig; piiTypes: string[] }>("/api/guardrails/settings", {
+    method: "PUT",
+    body: JSON.stringify(settings),
+  })
+}
+
+export async function getGuardrailOverride(scope: "keys" | "combos", id: string) {
+  return request<{ override: GuardrailOverride | null; resolved: GuardrailConfig }>(
+    `/api/guardrails/${scope}/${encodeURIComponent(id)}`,
+  )
+}
+
+export async function saveGuardrailOverride(scope: "keys" | "combos", id: string, override: GuardrailOverride) {
+  return request<{ override: GuardrailOverride; resolved: GuardrailConfig }>(
+    `/api/guardrails/${scope}/${encodeURIComponent(id)}`,
+    { method: "PUT", body: JSON.stringify(override) },
+  )
+}
+
+export async function testGuardrails(text: string) {
+  return request<{ report: unknown; masked: string }>("/api/guardrails/test", {
+    method: "POST",
+    body: JSON.stringify({ text }),
+  })
+}
+
+// Remote use: tunnels + encrypted config sync. Off by default; the server
+// refuses tunnel/sync actions until a panel password is set.
+export interface TunnelStatus {
+  provider: string
+  installed: boolean
+  path?: string
+  running: boolean
+  url?: string
+  detail?: string
+}
+
+export interface RemoteStatus {
+  addr: string
+  bind: string
+  allowRemote: boolean
+  panelPassword: boolean
+  routerKeys: number
+  tunnels: TunnelStatus[]
+  warning: string
+}
+
+export async function getRemoteStatus(): Promise<RemoteStatus> {
+  return request<RemoteStatus>("/api/remote/status")
+}
+
+export async function startTunnel(provider: string): Promise<TunnelStatus> {
+  return request<TunnelStatus>(`/api/remote/tunnel/${encodeURIComponent(provider)}/start`, { method: "POST", body: "{}" })
+}
+
+export async function stopTunnel(provider: string): Promise<{ provider: string; running: boolean }> {
+  return request(`/api/remote/tunnel/${encodeURIComponent(provider)}/stop`, { method: "POST", body: "{}" })
+}
+
+export async function exportSyncBundle(passphrase: string): Promise<{ bundle: unknown; note: string }> {
+  return request("/api/remote/sync/export", { method: "POST", body: JSON.stringify({ passphrase }) })
+}
+
+export async function importSyncBundle(passphrase: string, bundle: unknown): Promise<Record<string, unknown>> {
+  return request("/api/remote/sync/import", { method: "POST", body: JSON.stringify({ passphrase, bundle }) })
+}
+
+// Routing settings, admission lanes, pools, capability overrides.
+// Server contract: apps/server/internal/httpapi/routing_api.go
+// (readJSON rejects unknown fields, so bodies below are exact).
+
+/** One routing rule: matches when every set `when` field matches. */
+export type RoutingRule = {
+  when: {
+    minContext?: number
+    reasoning?: boolean
+    queryContains?: string
+    maxInputPrice?: number
+  }
+  /** cheapest | fastest | largest-context | reasoning */
+  prefer: string
+}
+
+export type AdmissionConfig = {
+  enabled: boolean
+  /** Per-lane concurrency caps; 0 means unlimited for that lane. */
+  interactive: number
+  batch: number
+  background: number
+  /** Cap across lanes; 0 means the sum of the lane caps. */
+  total: number
+  queueWaitMs: number
+}
+
+export type RoutingPool = {
+  name: string
+  kind: "account" | "session"
+  members: string[]
+  strategy: "round-robin" | "least-used"
+  unhealthy?: string[]
+}
+
+export type CapabilityOverride = {
+  context?: number
+  reasoning?: boolean
+  inputPrice?: number
+  outputPrice?: number
+  tools?: boolean
+  vision?: boolean
+}
+
+export type RoutingSettings = {
+  strictZeroCost: boolean
+  sessionAffinity: boolean
+  affinityTtlSeconds: number
+  defaultSessionPool?: string
+  admission: AdmissionConfig
+  pools: RoutingPool[]
+  rules?: RoutingRule[]
+  capabilityOverrides: Record<string, CapabilityOverride>
+}
+
+export type RoutingSettingsResponse = {
+  settings: RoutingSettings
+  strictZeroCostEnv: boolean
+  effectiveStrictZeroCost: boolean
+}
+
+export function getRoutingSettings() {
+  return request<RoutingSettingsResponse>("/api/routing/settings")
+}
+
+export function saveRoutingSettings(body: {
+  strictZeroCost: boolean
+  sessionAffinity: boolean
+  affinityTtlSeconds: number
+  defaultSessionPool: string
+  rules: RoutingRule[]
+}) {
+  return request<RoutingSettingsResponse>("/api/routing/settings", {
+    method: "PUT",
+    body: JSON.stringify(body),
+  })
+}
+
+export type AdmissionResponse = {
+  admission: AdmissionConfig
+  stats: { running: Record<string, number>; queued: Record<string, number> }
+}
+
+export function getAdmission() {
+  return request<AdmissionResponse>("/api/routing/admission")
+}
+
+export function saveAdmission(body: AdmissionConfig) {
+  return request<AdmissionResponse>("/api/routing/admission", {
+    method: "PUT",
+    body: JSON.stringify(body),
+  })
+}
+
+export function listRoutingPools() {
+  return request<{ pools: RoutingPool[] }>("/api/routing/pools")
+}
+
+export function saveRoutingPool(
+  name: string,
+  body: { kind: string; members: string[]; strategy: string; unhealthy: string[] },
+) {
+  return request<{ pools: RoutingPool[] }>(`/api/routing/pools/${encodeURIComponent(name)}`, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  })
+}
+
+export function deleteRoutingPool(name: string) {
+  return request<{ pools: RoutingPool[] }>(`/api/routing/pools/${encodeURIComponent(name)}`, {
+    method: "DELETE",
+  })
+}
+
+/** Picks the next healthy member; 409 when the pool has none. */
+export function selectRoutingPoolMember(name: string) {
+  return request<{ pool: string; member: string }>(
+    `/api/routing/pools/${encodeURIComponent(name)}/select`,
+    { method: "POST", body: JSON.stringify({}) },
+  )
+}
+
+export function listCapabilityOverrides() {
+  return request<{ overrides: Record<string, CapabilityOverride> }>("/api/routing/capability-overrides")
+}
+
+/** Model ids contain slashes; the server route is a {model...} wildcard. */
+function modelPath(modelId: string) {
+  return modelId.split("/").map(encodeURIComponent).join("/")
+}
+
+export function saveCapabilityOverride(modelId: string, body: CapabilityOverride) {
+  return request<{ overrides: Record<string, CapabilityOverride> }>(
+    `/api/routing/capability-overrides/${modelPath(modelId)}`,
+    { method: "PUT", body: JSON.stringify(body) },
+  )
+}
+
+export function deleteCapabilityOverride(modelId: string) {
+  return request<{ overrides: Record<string, CapabilityOverride> }>(
+    `/api/routing/capability-overrides/${modelPath(modelId)}`,
+    { method: "DELETE" },
+  )
+}
+
+// Cache settings and stats.
+// Server contract: apps/server/internal/httpapi/cache_api.go
+
+export type CacheSettings = {
+  semanticCache: { enabled: boolean; threshold: number; ttlSec: number; maxEntries: number }
+  promptCache: { enabled: boolean }
+  idempotency: { enabled: boolean; ttlSec: number }
+}
+
+export function getCacheSettings() {
+  return request<{ settings: CacheSettings; warnings: Record<string, string> }>("/api/cache/settings")
+}
+
+/** Partial objects merge over the current settings on the server. */
+export function saveCacheSettings(body: CacheSettings) {
+  return request<{ settings: CacheSettings; warnings: Record<string, string> }>("/api/cache/settings", {
+    method: "PUT",
+    body: JSON.stringify(body),
+  })
+}
+
+export type SemanticCacheStats = {
+  enabled: boolean
+  threshold: number
+  semantic: { entries: number; hits: number; misses: number; oldest: string }
+  promptCache: { prefixes: number; hits: number; misses: number; savedPrefixTokens: number }
+  warning?: string
+}
+
+export function semanticCacheStats() {
+  return request<SemanticCacheStats>("/api/cache/semantic/stats")
+}
+
+export function clearSemanticCache() {
+  return request<{ cleared: number }>("/api/cache/semantic", { method: "DELETE" })
+}
+
+export type IdempotencyStats = {
+  enabled: boolean
+  ttlSec: number
+  stats: { entries: number; replays: number; conflicts: number }
+  warning?: string
+}
+
+export function idempotencyStats() {
+  return request<IdempotencyStats>("/api/cache/idempotency/stats")
+}
+
+// Compression plans, preview, and eval.
+// Server contract: apps/server/internal/httpapi/compression_plan_api.go
+// A plan may also be sent as the compact string "dedup>light>llmlingua:0.5".
+
+export type CompressionPlan = {
+  steps: { mode: string; rate?: number }[]
+  minFidelity?: number
+  maxRisk?: number
+  cacheAware?: boolean
+  ccr?: boolean
+  ccrMinBytes?: number
+  ccrTtlSeconds?: number
+  budget?: { maxTokens?: number; targetRatio?: number }
+}
+
+export type CompressionPlansResponse = {
+  default: CompressionPlan | null
+  combos: Record<string, CompressionPlan>
+  modes: string[]
+  saved?: { combo: string; plan: CompressionPlan }
+  deleted?: string
+}
+
+export function listCompressionPlans() {
+  return request<CompressionPlansResponse>("/api/compression/plans")
+}
+
+/** combo "" or "default" saves the global default plan. */
+export function saveCompressionPlan(combo: string, plan: CompressionPlan | string) {
+  return request<CompressionPlansResponse>("/api/compression/plans", {
+    method: "PUT",
+    body: JSON.stringify({ combo, plan }),
+  })
+}
+
+export function deleteCompressionPlan(combo: string) {
+  return request<CompressionPlansResponse>(`/api/compression/plans/${encodeURIComponent(combo)}`, {
+    method: "DELETE",
+  })
+}
+
+export type CompressionPlanReport = {
+  steps: { mode: string; rate?: number; before: number; after: number; skipped?: boolean; warning?: string }[]
+  warnings?: string[]
+  before: number
+  after: number
+  ratio: number
+  fidelity: number
+  risk: number
+  gatePassed: boolean
+  gateReason?: string
+  cacheSkipped?: boolean
+  ccrRefs?: string[]
+}
+
+export type CompressionPlanPreview = {
+  /** Final text; the original when the fidelity/risk gate rejected the attempt. */
+  text: string
+  attemptedText: string
+  before: number
+  after: number
+  plan: CompressionPlan
+  report: CompressionPlanReport
+}
+
+export function previewCompressionPlan(body: { text: string; plan?: CompressionPlan | string; combo?: string }) {
+  return request<CompressionPlanPreview>("/api/compression/plans/preview", {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
+}
+
+export type CompressionEvalCase = {
+  name: string
+  text: string
+  plan: CompressionPlan | string
+  mustKeep?: string[]
+}
+
+export type CompressionEvalReport = {
+  cases: {
+    name: string
+    before: number
+    after: number
+    ratio: number
+    fidelity: number
+    risk: number
+    pass: boolean
+    gateRejected?: boolean
+    reasons?: string[]
+    output: string
+    report: CompressionPlanReport
+  }[]
+  total: number
+  passed: number
+  failed: number
+  avgRatio: number
+  avgFidelity: number
+  maxRisk: number
+}
+
+/** Empty/missing cases run the server's built-in corpus. */
+export function evalCompression(cases?: CompressionEvalCase[]) {
+  return request<CompressionEvalReport>("/api/compression/eval", {
+    method: "POST",
+    body: JSON.stringify({ cases: cases ?? [] }),
+  })
 }

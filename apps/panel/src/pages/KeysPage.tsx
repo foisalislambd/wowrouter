@@ -1,7 +1,7 @@
 import { PanelPageHeader } from "@/components/layout/panel-page-header";
 import { DangerButton, EmptyState, ErrorNote, useToast } from "@/components/ui/feedback";
 import { keyTabs, PageTabs } from "@/components/ui/page-tabs";
-import { createKey, deleteKey, listKeys, type CreatedKey, type RouterKey } from "@/lib/api";
+import { createKey, createKeyTemplate, deleteKey, deleteKeyTemplate, listKeys, listKeyTemplates, type CreatedKey, type KeyPolicy, type KeyTemplate, type RouterKey } from "@/lib/api";
 import { Check, Copy } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 
@@ -9,6 +9,14 @@ export default function KeysPage() {
   const [keys, setKeys] = useState<RouterKey[]>([]);
   const [name, setName] = useState("");
   const [budget, setBudget] = useState("");
+  const [scopes, setScopes] = useState("");
+  const [models, setModels] = useState("");
+  const [providers, setProviders] = useState("");
+  const [rpm, setRpm] = useState("");
+  const [tpm, setTpm] = useState("");
+  const [expires, setExpires] = useState("");
+  const [templates, setTemplates] = useState<KeyTemplate[]>([]);
+  const [templateId, setTemplateId] = useState("");
   const [created, setCreated] = useState<CreatedKey | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
@@ -18,6 +26,9 @@ export default function KeysPage() {
     listKeys()
       .then((result) => setKeys(result.keys))
       .catch((err: Error) => setError(err.message));
+    listKeyTemplates()
+      .then((result) => setTemplates(result.templates))
+      .catch(() => undefined);
   }, []);
 
   async function onCreate(event: FormEvent) {
@@ -29,7 +40,17 @@ export default function KeysPage() {
         setError("Monthly budget must be greater than zero, or leave it empty.");
         return;
       }
-      const next = await createKey(name.trim(), monthly);
+      const list = (value: string) => value.split(",").map((item) => item.trim()).filter(Boolean);
+      const policy: Partial<KeyPolicy> = {
+        monthlyBudgetUsd: monthly,
+        scopes: list(scopes),
+        allowedModels: list(models),
+        allowedProviders: list(providers),
+        rpmLimit: rpm.trim() ? Number(rpm) : undefined,
+        tpmLimit: tpm.trim() ? Number(tpm) : undefined,
+        expiresAt: expires ? new Date(expires).toISOString() : undefined,
+      };
+      const next = await createKey(name.trim(), policy, templateId || undefined);
       setCreated(next);
       setName("");
       setBudget("");
@@ -90,6 +111,51 @@ export default function KeysPage() {
         <button type="submit" className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600">
           Create key
         </button>
+        <div className="flex w-full flex-wrap gap-3">
+          {[
+            ["Scopes, comma separated (chat, embeddings, media, audio, models, files, mcp, batches)", scopes, setScopes],
+            ["Allowed models, comma separated (openai/* allowed)", models, setModels],
+            ["Allowed providers, comma separated", providers, setProviders],
+            ["Requests per minute", rpm, setRpm],
+            ["Tokens per minute", tpm, setTpm],
+          ].map(([placeholder, value, setter]) => (
+            <input
+              key={placeholder as string}
+              value={value as string}
+              onChange={(event) => (setter as (v: string) => void)(event.target.value)}
+              placeholder={placeholder as string}
+              className="h-10 min-w-56 flex-1 rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
+            />
+          ))}
+          <input type="datetime-local" value={expires} onChange={(event) => setExpires(event.target.value)} title="Expiry date" className="h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none dark:border-gray-700 dark:bg-white/5 dark:text-white" />
+          <select value={templateId} onChange={(event) => setTemplateId(event.target.value)} className="h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none dark:border-gray-700 dark:bg-white/5 dark:text-white">
+            <option value="">No template</option>
+            {templates.map((template) => (
+              <option key={template.id} value={template.id}>{template.name}</option>
+            ))}
+          </select>
+          <button type="button" className="h-10 rounded-lg border border-gray-200 px-3 text-sm dark:border-gray-700" onClick={async () => {
+            const list = (value: string) => value.split(",").map((item) => item.trim()).filter(Boolean);
+            try {
+              const template = await createKeyTemplate(name.trim() || "Template", {
+                monthlyBudgetUsd: budget.trim() ? Number(budget) : undefined,
+                scopes: list(scopes), allowedModels: list(models), allowedProviders: list(providers),
+                rpmLimit: rpm.trim() ? Number(rpm) : undefined, tpmLimit: tpm.trim() ? Number(tpm) : undefined,
+                expiresAt: expires ? new Date(expires).toISOString() : undefined,
+              });
+              setTemplates((current) => [template, ...current]);
+              setTemplateId(template.id);
+              toast("Key template saved.");
+            } catch (err) { setError(err instanceof Error ? err.message : "Could not save template"); }
+          }}>Save as template</button>
+          {templateId && (
+            <button type="button" className="h-10 rounded-lg border border-gray-200 px-3 text-sm dark:border-gray-700" onClick={async () => {
+              await deleteKeyTemplate(templateId);
+              setTemplates((current) => current.filter((item) => item.id !== templateId));
+              setTemplateId("");
+            }}>Delete template</button>
+          )}
+        </div>
       </form>
 
       <div className="panel-card mt-4 overflow-hidden">
@@ -106,6 +172,16 @@ export default function KeysPage() {
                     {item.monthlyBudgetUsd
                       ? `$${item.monthSpendUsd.toFixed(4)} of $${item.monthlyBudgetUsd.toFixed(2)} this month`
                       : `$${item.monthSpendUsd.toFixed(4)} this month · no cap`}
+                  </p>
+                  <p className="text-xs text-gray-500">
+                    {[
+                      item.scopes?.length ? `scopes: ${item.scopes.join(", ")}` : "",
+                      item.allowedModels?.length ? `models: ${item.allowedModels.join(", ")}` : "",
+                      item.allowedProviders?.length ? `providers: ${item.allowedProviders.join(", ")}` : "",
+                      item.rpmLimit ? `${item.rpmLimit} rpm` : "",
+                      item.tpmLimit ? `${item.tpmLimit} tpm` : "",
+                      item.expiresAt ? `expires ${item.expiresAt.slice(0, 10)}` : "",
+                    ].filter(Boolean).join(" · ") || "no access limits"}
                   </p>
                 </div>
                 <DangerButton label="Revoke" title={`Revoke ${item.name}?`} body="Clients using this key stop working. This does not delete the provider key." onConfirm={() => onDelete(item.id)} />

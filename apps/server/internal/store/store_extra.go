@@ -373,7 +373,7 @@ func fallbackStepAllowed(route Route) error {
 	if !route.Model.Active || !route.ProviderOn {
 		return errString(route.Model.ID + " is turned off")
 	}
-	if route.APIKey == "" {
+	if route.APIKey == "" && !route.KeyOptional {
 		provider, ok := catalog.BySlug(route.Model.ProviderSlug)
 		if !ok || !provider.KeyOptional {
 			return errString("save an API key for " + route.Model.ProviderSlug + " before adding it")

@@ -194,10 +194,22 @@ func (c *CA) Leaf(host string) (*tls.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
+	parsed, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, err
+	}
 	leaf := &tls.Certificate{
 		Certificate: [][]byte{der, c.cert.Raw},
 		PrivateKey:  key,
-		Leaf:        tmpl,
+		Leaf:        parsed,
+	}
+	// Bound the cache: SNI hostnames are client-controlled, so an
+	// unbounded map grows with every distinct name a client asks for.
+	if len(c.leaves) >= 512 {
+		for cached := range c.leaves {
+			delete(c.leaves, cached)
+			break
+		}
 	}
 	c.leaves[host] = leaf
 	return leaf, nil

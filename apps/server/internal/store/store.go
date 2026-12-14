@@ -1,7 +1,6 @@
 package store
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
@@ -11,8 +10,10 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -27,6 +28,19 @@ var ErrNotFound = errors.New("not found")
 type Store struct {
 	db  *sql.DB
 	key []byte
+
+	// settingsMu serialises read-modify-write cycles over the JSON
+	// settings rows (routing, cache) so concurrent panel saves of
+	// different sections cannot overwrite each other.
+	settingsMu sync.Mutex
+	// Per-store runtime state, formerly package-level sync.Maps keyed
+	// by Store pointer (which pinned every Store ever created).
+	routingMu sync.Mutex
+	routing   *routingRuntime
+	ccrMu     sync.Mutex
+	ccrReady  bool
+	cachexMu  sync.Mutex
+	cachexOK  bool
 }
 
 type Provider struct {
@@ -44,6 +58,7 @@ type Provider struct {
 	Enabled         bool              `json:"enabled"`
 	AccountStrategy string            `json:"accountStrategy"`
 	AccountCount    int               `json:"accountCount"`
+	Custom          bool              `json:"custom,omitempty"`
 	CustomHeaders   map[string]string `json:"customHeaders,omitempty"`
 	OAuthFlow       string            `json:"oauthFlow,omitempty"`
 	ConnectKind     string            `json:"connectKind,omitempty"`
@@ -78,17 +93,18 @@ type Route struct {
 	AccountID     string
 	AccountName   string
 	ProviderOn    bool
+	KeyOptional   bool
 	CustomHeaders map[string]string
 }
 
 type RouterKey struct {
-	ID               string   `json:"id"`
-	Name             string   `json:"name"`
-	Prefix           string   `json:"prefix"`
-	CreatedAt        string   `json:"createdAt"`
-	LastUsedAt       *string  `json:"lastUsedAt"`
-	MonthlyBudgetUSD *float64 `json:"monthlyBudgetUsd"`
-	MonthSpendUSD    float64  `json:"monthSpendUsd"`
+	ID            string  `json:"id"`
+	Name          string  `json:"name"`
+	Prefix        string  `json:"prefix"`
+	CreatedAt     string  `json:"createdAt"`
+	LastUsedAt    *string `json:"lastUsedAt"`
+	MonthSpendUSD float64 `json:"monthSpendUsd"`
+	KeyPolicy
 }
 
 type CreatedKey struct {
@@ -301,6 +317,12 @@ CREATE INDEX IF NOT EXISTS idx_provider_accounts_slug ON provider_accounts(provi
 		`ALTER TABLE fallback_steps ADD COLUMN weight INTEGER NOT NULL DEFAULT 1`,
 		`ALTER TABLE fallbacks ADD COLUMN config_json TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE router_keys ADD COLUMN monthly_budget_usd REAL`,
+		`ALTER TABLE router_keys ADD COLUMN scopes TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE router_keys ADD COLUMN allowed_models TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE router_keys ADD COLUMN allowed_providers TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE router_keys ADD COLUMN rpm_limit INTEGER`,
+		`ALTER TABLE router_keys ADD COLUMN tpm_limit INTEGER`,
+		`ALTER TABLE router_keys ADD COLUMN expires_at TEXT`,
 	} {
 		if _, err = s.db.Exec(alter); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return err
@@ -310,6 +332,12 @@ CREATE INDEX IF NOT EXISTS idx_provider_accounts_slug ON provider_accounts(provi
 CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS key_templates (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  policy_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS panel_sessions (
   token_hash TEXT PRIMARY KEY,
@@ -347,7 +375,8 @@ CREATE TABLE IF NOT EXISTS stored_files (
   purpose TEXT NOT NULL,
   bytes INTEGER NOT NULL,
   path TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  owner_key_id TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS batches (
   id TEXT PRIMARY KEY,
@@ -358,17 +387,32 @@ CREATE TABLE IF NOT EXISTS batches (
   error_file_id TEXT NOT NULL DEFAULT '',
   request_counts TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
-  completed_at TEXT NOT NULL DEFAULT ''
+  completed_at TEXT NOT NULL DEFAULT '',
+  owner_key_id TEXT NOT NULL DEFAULT ''
 );`); err != nil {
 		return err
 	}
+	// Ownership columns for pre-existing databases (new rows record the
+	// creating router key; legacy '' rows stay shared).
+	_, _ = s.db.Exec(`ALTER TABLE stored_files ADD COLUMN owner_key_id TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE batches ADD COLUMN owner_key_id TEXT NOT NULL DEFAULT ''`)
 	if err := s.migrateParity(); err != nil {
+		return err
+	}
+	if err := s.migrateProviderNodes(); err != nil {
 		return err
 	}
 	return s.importLegacyAccounts()
 }
 
 func (s *Store) syncCatalog() error {
+	// A custom node slug can never be a catalog slug today (creation
+	// refuses collisions), but if a future catalog adds one, the user's
+	// node wins over the catalog row instead of being overwritten.
+	nodeSlugs, err := s.customNodeSlugs()
+	if err != nil {
+		return err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -377,6 +421,9 @@ func (s *Store) syncCatalog() error {
 
 	now := time.Now().UTC().Format(time.RFC3339)
 	for _, provider := range catalog.All() {
+		if nodeSlugs[provider.Slug] {
+			continue
+		}
 		optional := 0
 		if provider.KeyOptional {
 			optional = 1
@@ -587,7 +634,10 @@ func (s *Store) ListProvidersPage(query, category string, limit, offset int, sta
 
 	where := "1 = 1"
 	args := []any{}
-	slugs, filtered := providerFilterSlugs(query, category)
+	slugs, filtered, err := s.providerFilterSlugs(query, category)
+	if err != nil {
+		return ProviderPage{}, err
+	}
 	if filtered {
 		if len(slugs) == 0 {
 			return page, nil
@@ -645,7 +695,7 @@ ORDER BY
 	return page, rows.Err()
 }
 
-func providerFilterSlugs(query, category string) ([]string, bool) {
+func (s *Store) providerFilterSlugs(query, category string) ([]string, bool, error) {
 	needle := strings.ToLower(strings.TrimSpace(query))
 	category = strings.TrimSpace(category)
 	wantAll := category == "" || strings.EqualFold(category, "all")
@@ -656,7 +706,7 @@ func providerFilterSlugs(query, category string) ([]string, bool) {
 		wantAll = true
 	}
 	if needle == "" && wantAll && connect == "" {
-		return nil, false
+		return nil, false, nil
 	}
 	var slugs []string
 	for _, provider := range catalog.All() {
@@ -677,11 +727,35 @@ func providerFilterSlugs(query, category string) ([]string, bool) {
 		}
 		slugs = append(slugs, provider.Slug)
 	}
-	return slugs, true
+	// Custom nodes live outside the catalog: they match a search on name
+	// or slug, the Custom category, and the API-key connect filter.
+	nodes, err := s.ListProviderNodes()
+	if err != nil {
+		return nil, false, err
+	}
+	for _, node := range nodes {
+		if needle != "" &&
+			!strings.Contains(strings.ToLower(node.Name), needle) &&
+			!strings.Contains(strings.ToLower(node.Slug), needle) {
+			continue
+		}
+		if wantFree {
+			continue
+		}
+		if connect != "" && connect != "apikey" {
+			continue
+		}
+		if !wantAll && !strings.EqualFold("Custom", category) {
+			continue
+		}
+		slugs = append(slugs, node.Slug)
+	}
+	return slugs, true, nil
 }
 
 func (s *Store) categoryStats() ([]CategoryStat, error) {
-	rows, err := s.db.Query(`SELECT slug, enabled, api_key_cipher, key_optional FROM providers`)
+	rows, err := s.db.Query(`SELECT slug, enabled, api_key_cipher, key_optional,
+  EXISTS (SELECT 1 FROM provider_nodes n WHERE n.slug = providers.slug) FROM providers`)
 	if err != nil {
 		return nil, err
 	}
@@ -694,8 +768,8 @@ func (s *Store) categoryStats() ([]CategoryStat, error) {
 	connects := map[string]*tally{}
 	for rows.Next() {
 		var slug, cipher string
-		var enabled, optional int
-		if err := rows.Scan(&slug, &enabled, &cipher, &optional); err != nil {
+		var enabled, optional, custom int
+		if err := rows.Scan(&slug, &enabled, &cipher, &optional, &custom); err != nil {
 			return nil, err
 		}
 		ready := enabled == 1 && (cipher != "" || optional == 1)
@@ -704,10 +778,13 @@ func (s *Store) categoryStats() ([]CategoryStat, error) {
 			all.ready++
 		}
 		def, ok := catalog.BySlug(slug)
-		if !ok {
+		if !ok && custom == 0 {
 			continue
 		}
 		name := def.Category
+		if custom == 1 {
+			name = "Custom"
+		}
 		if name == "" {
 			name = "Other"
 		}
@@ -720,13 +797,16 @@ func (s *Store) categoryStats() ([]CategoryStat, error) {
 		if ready {
 			item.ready++
 		}
-		if def.Free {
+		if def.Free && custom == 0 {
 			free.total++
 			if ready {
 				free.ready++
 			}
 		}
 		kind := catalog.ConnectKind(def)
+		if custom == 1 {
+			kind = "apikey"
+		}
 		bucket := connects[kind]
 		if bucket == nil {
 			bucket = &tally{}
@@ -787,6 +867,7 @@ var categoryOrder = []string{
 	"Sovereign / Cloud",
 	"Specialized",
 	"Decisions",
+	"Custom",
 }
 
 func (s *Store) GetProvider(slug string) (Provider, error) {
@@ -815,6 +896,22 @@ func (s *Store) UpdateProvider(slug string, update ProviderUpdate) (Provider, er
 	baseURL := current.BaseURL
 	if update.BaseURL != nil {
 		baseURL = strings.TrimRight(strings.TrimSpace(*update.BaseURL), "/")
+		if baseURL != "" {
+			// Same SSRF / cleartext-key rules as custom provider
+			// nodes: no metadata endpoints (in any encoding), no
+			// embedded credentials or query strings, and plain http
+			// only to local/LAN hosts. Local-CLI pseudo-schemes from
+			// the catalog are not URLs and stay as-is.
+			switch baseURL {
+			case "auggie", "codex-app-server", "devin", "minimax-code", "zcode":
+			default:
+				normalized, err := ValidateNodeBaseURL(baseURL, NodeProtocolOpenAI)
+				if err != nil {
+					return Provider{}, err
+				}
+				baseURL = normalized
+			}
+		}
 	}
 	enabled := current.Enabled
 	if update.Enabled != nil {
@@ -1138,26 +1235,26 @@ func (s *Store) ResolveRoute(modelRef string) (Route, error) {
 		row = s.db.QueryRow(`
 SELECT m.id, m.provider_slug, m.upstream_id, m.display_name, m.description, m.context_window, m.max_output_tokens,
        m.input_usd_per_million, m.output_usd_per_million, m.knowledge_cutoff, m.reasoning, m.kind, m.inputs, m.outputs, m.active,
-       p.protocol, p.base_url, p.api_key_cipher, p.enabled, COALESCE(p.custom_headers, '')
+       p.protocol, p.base_url, p.api_key_cipher, p.enabled, COALESCE(p.custom_headers, ''), COALESCE(p.key_optional, 0)
 FROM models m JOIN providers p ON p.slug = m.provider_slug
 WHERE m.id = ?`, modelRef)
 	} else {
 		row = s.db.QueryRow(`
 SELECT m.id, m.provider_slug, m.upstream_id, m.display_name, m.description, m.context_window, m.max_output_tokens,
        m.input_usd_per_million, m.output_usd_per_million, m.knowledge_cutoff, m.reasoning, m.kind, m.inputs, m.outputs, m.active,
-       p.protocol, p.base_url, p.api_key_cipher, p.enabled, COALESCE(p.custom_headers, '')
+       p.protocol, p.base_url, p.api_key_cipher, p.enabled, COALESCE(p.custom_headers, ''), COALESCE(p.key_optional, 0)
 FROM models m JOIN providers p ON p.slug = m.provider_slug
 WHERE m.upstream_id = ?`, modelRef)
 	}
 
 	var route Route
-	var reasoning, active, enabled int
+	var reasoning, active, enabled, keyOptional int
 	var cipher, headerJSON string
 	err := row.Scan(
 		&route.Model.ID, &route.Model.ProviderSlug, &route.Model.UpstreamID, &route.Model.DisplayName,
 		&route.Model.Description, &route.Model.ContextWindow, &route.Model.MaxOutputTokens,
 		&route.Model.InputUSDPerMillion, &route.Model.OutputUSDPerMillion, &route.Model.KnowledgeCutoff,
-		&reasoning, &route.Model.Kind, &route.Model.Inputs, &route.Model.Outputs, &active, &route.Protocol, &route.BaseURL, &cipher, &enabled, &headerJSON,
+		&reasoning, &route.Model.Kind, &route.Model.Inputs, &route.Model.Outputs, &active, &route.Protocol, &route.BaseURL, &cipher, &enabled, &headerJSON, &keyOptional,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Route{}, ErrNotFound
@@ -1169,6 +1266,7 @@ WHERE m.upstream_id = ?`, modelRef)
 	route.CustomHeaders = decodeHeaders(headerJSON)
 	route.Model.Active = active == 1
 	route.ProviderOn = enabled == 1
+	route.KeyOptional = keyOptional == 1
 	route.APIKey, err = secret.Open(s.key, cipher)
 	return route, err
 }
@@ -1178,44 +1276,12 @@ func (s *Store) CreateRouterKey(name string) (CreatedKey, error) {
 }
 
 func (s *Store) CreateRouterKeyBudget(name string, monthlyUSD *float64) (CreatedKey, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		name = "Default"
-	}
-	if monthlyUSD != nil && *monthlyUSD <= 0 {
-		return CreatedKey{}, errString("monthly budget must be greater than zero")
-	}
-	raw := make([]byte, 32)
-	idRaw := make([]byte, 8)
-	if _, err := rand.Read(raw); err != nil {
-		return CreatedKey{}, err
-	}
-	if _, err := rand.Read(idRaw); err != nil {
-		return CreatedKey{}, err
-	}
-	secretValue := "sk-airoute-" + hex.EncodeToString(raw)
-	id := hex.EncodeToString(idRaw)
-	now := time.Now().UTC().Format(time.RFC3339)
-	prefix := secretValue[:16] + "…"
-	var budget any
-	if monthlyUSD != nil {
-		budget = *monthlyUSD
-	}
-	_, err := s.db.Exec(`INSERT INTO router_keys (id, name, key_hash, key_prefix, created_at, monthly_budget_usd) VALUES (?, ?, ?, ?, ?, ?)`,
-		id, name, hashKey(secretValue), prefix, now, budget)
-	if err != nil {
-		return CreatedKey{}, err
-	}
-	created := CreatedKey{
-		RouterKey: RouterKey{ID: id, Name: name, Prefix: prefix, CreatedAt: now, MonthlyBudgetUSD: monthlyUSD},
-		Secret:    secretValue,
-	}
-	return created, nil
+	return s.CreateRouterKeyWithPolicy(name, KeyPolicy{MonthlyBudgetUSD: monthlyUSD}, "")
 }
 
 func (s *Store) ListRouterKeys() ([]RouterKey, error) {
 	rows, err := s.db.Query(`
-SELECT k.id, k.name, k.key_prefix, k.created_at, k.last_used_at, k.monthly_budget_usd,
+SELECT k.id, k.name, k.key_prefix, k.created_at, k.last_used_at, k.monthly_budget_usd, k.scopes, k.allowed_models, k.allowed_providers, k.rpm_limit, k.tpm_limit, k.expires_at,
        COALESCE((
          SELECT SUM((l.prompt_tokens * COALESCE(m.input_usd_per_million, 0) + l.completion_tokens * COALESCE(m.output_usd_per_million, 0)) / 1000000.0)
          FROM request_logs l
@@ -1233,7 +1299,10 @@ ORDER BY k.created_at DESC`, monthStartUTC(time.Now()))
 		var item RouterKey
 		var last sql.NullString
 		var budget sql.NullFloat64
-		if err := rows.Scan(&item.ID, &item.Name, &item.Prefix, &item.CreatedAt, &last, &budget, &item.MonthSpendUSD); err != nil {
+		var scopes, models, providers string
+		var rpm, tpm sql.NullInt64
+		var expires sql.NullString
+		if err := rows.Scan(&item.ID, &item.Name, &item.Prefix, &item.CreatedAt, &last, &budget, &scopes, &models, &providers, &rpm, &tpm, &expires, &item.MonthSpendUSD); err != nil {
 			return nil, err
 		}
 		if last.Valid {
@@ -1242,6 +1311,21 @@ ORDER BY k.created_at DESC`, monthStartUTC(time.Now()))
 		if budget.Valid {
 			value := budget.Float64
 			item.MonthlyBudgetUSD = &value
+		}
+		item.Scopes = splitList(scopes)
+		item.AllowedModels = splitList(models)
+		item.AllowedProviders = splitList(providers)
+		if rpm.Valid {
+			value := int(rpm.Int64)
+			item.RPMLimit = &value
+		}
+		if tpm.Valid {
+			value := int(tpm.Int64)
+			item.TPMLimit = &value
+		}
+		if expires.Valid && expires.String != "" {
+			value := expires.String
+			item.ExpiresAt = &value
 		}
 		out = append(out, item)
 	}
@@ -1270,7 +1354,8 @@ func (s *Store) AuthenticateRouterKey(token string) (string, error) {
 	}
 	sum := hashKey(token)
 	var id, stored string
-	err := s.db.QueryRow(`SELECT id, key_hash FROM router_keys WHERE key_hash = ?`, sum).Scan(&id, &stored)
+	var expires sql.NullString
+	err := s.db.QueryRow(`SELECT id, key_hash, expires_at FROM router_keys WHERE key_hash = ?`, sum).Scan(&id, &stored, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -1280,12 +1365,30 @@ func (s *Store) AuthenticateRouterKey(token string) (string, error) {
 	if subtle.ConstantTimeCompare([]byte(sum), []byte(stored)) != 1 {
 		return "", ErrNotFound
 	}
+	if expires.Valid && expires.String != "" {
+		if t, perr := time.Parse(time.RFC3339, expires.String); perr == nil && !time.Now().UTC().Before(t) {
+			return "", ErrKeyExpired
+		}
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, _ = s.db.Exec(`UPDATE router_keys SET last_used_at = ? WHERE id = ?`, now, id)
 	return id, nil
 }
 
 const maxStoredLogs = 5000
+
+var (
+	logURLUserinfo = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^/@\s"']+@`)
+	logURLSecret   = regexp.MustCompile(`(?i)([?&](?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|key|signature|sig)=)[^&\s"']+`)
+)
+
+// scrubLogText masks URL-embedded credentials in activity text. Upstream
+// client errors embed the full request URL, which for some providers
+// carries the API key as a query parameter.
+func scrubLogText(text string) string {
+	text = logURLUserinfo.ReplaceAllString(text, "${1}REDACTED@")
+	return logURLSecret.ReplaceAllString(text, "${1}REDACTED")
+}
 
 func (s *Store) AddLog(input LogInput) error {
 	_, err := s.db.Exec(`
@@ -1294,7 +1397,7 @@ INSERT INTO request_logs (
   prompt_tokens, completion_tokens, error_message, request_json, route_note
 ) VALUES (?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?)`,
 		time.Now().UTC().Format(time.RFC3339), input.Source, input.RouterKeyID, input.ModelID,
-		input.StatusCode, input.LatencyMS, input.PromptTokens, input.CompletionTokens, clipText(input.ErrorMessage, 2000), clipText(input.Request, 100000), clipText(input.RouteNote, 300))
+		input.StatusCode, input.LatencyMS, input.PromptTokens, input.CompletionTokens, clipText(scrubLogText(input.ErrorMessage), 2000), clipText(input.Request, 100000), clipText(scrubLogText(input.RouteNote), 300))
 	if err != nil {
 		return err
 	}
@@ -1383,27 +1486,37 @@ p.enabled, p.updated_at,
 (SELECT COUNT(*) FROM models m WHERE m.provider_slug = p.slug AND m.active = 1),
 COALESCE(p.account_strategy, 'fill-first'),
 (SELECT COUNT(*) FROM provider_accounts a WHERE a.provider_slug = p.slug),
-COALESCE(p.custom_headers, '')`
+COALESCE(p.custom_headers, ''),
+COALESCE(p.key_optional, 0),
+EXISTS (SELECT 1 FROM provider_nodes n WHERE n.slug = p.slug)`
 
 func scanProvider(row scanner) (Provider, error) {
 	var item Provider
 	var cipher, headerJSON string
-	var enabled int
+	var enabled, keyOptional, custom int
 	err := row.Scan(&item.Slug, &item.DisplayName, &item.Protocol, &item.BaseURL, &cipher, &item.APIKeyHint,
-		&enabled, &item.UpdatedAt, &item.TotalModels, &item.ActiveModels, &item.AccountStrategy, &item.AccountCount, &headerJSON)
+		&enabled, &item.UpdatedAt, &item.TotalModels, &item.ActiveModels, &item.AccountStrategy, &item.AccountCount, &headerJSON,
+		&keyOptional, &custom)
 	if err != nil {
 		return Provider{}, err
 	}
 	if item.AccountStrategy == "" {
 		item.AccountStrategy = strategyFillFirst
 	}
+	item.Custom = custom == 1
+	item.KeyOptional = keyOptional == 1
 	def, ok := catalog.BySlug(item.Slug)
-	if ok {
+	if ok && !item.Custom {
 		item.DocsURL = def.DocsURL
 		item.Summary = def.Summary
 		item.Category = def.Category
 		item.Free = def.Free
 		item.KeyOptional = def.KeyOptional
+	}
+	if item.Custom {
+		item.Category = "Custom"
+		item.Summary = "Custom provider you added. Edit it under Custom providers."
+		item.ConnectKind = "apikey"
 	}
 	item.HasAPIKey = cipher != ""
 	item.Enabled = enabled == 1
@@ -1411,7 +1524,7 @@ func scanProvider(row scanner) (Provider, error) {
 	if spec, ok := catalog.OAuth(item.Slug); ok {
 		item.OAuthFlow = spec.Flow
 	}
-	if ok {
+	if ok && !item.Custom {
 		item.ConnectKind = catalog.ConnectKind(def)
 	}
 	return item, nil

@@ -57,10 +57,13 @@ func cursorChat(ctx context.Context, model, secret string, body []byte) (int, st
 		return 0, "", err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return resp.StatusCode, "", err
-	}
+	raw := streamChunks(ctx, resp.Body, resp.StatusCode, 8<<20, func(acc []byte) string {
+		var t strings.Builder
+		for _, f := range connectPayloads(acc) {
+			t.WriteString(cursorText(f))
+		}
+		return t.String()
+	})
 	if resp.StatusCode >= 400 {
 		return resp.StatusCode, "", fmt.Errorf("cursor returned HTTP %d: %s", resp.StatusCode, clip(raw))
 	}

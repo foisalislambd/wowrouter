@@ -51,6 +51,10 @@ type Proxy struct {
 	addr     string
 	captures []Capture
 	nextID   int64
+	// conns tracks hijacked CONNECT tunnels: http.Server.Close does
+	// not close hijacked connections, so without this Stop left
+	// tunnels (and their handler goroutines) running indefinitely.
+	conns map[net.Conn]struct{}
 }
 
 // NewProxy builds a proxy. onCapture may be nil; the HTTP layer wires it to
@@ -78,8 +82,21 @@ func (p *Proxy) Start(bind string, port int) error {
 	}
 	p.listener = ln
 	p.addr = ln.Addr().String()
-	p.server = &http.Server{Handler: http.HandlerFunc(p.handleProxy), ReadHeaderTimeout: 30 * time.Second}
-	go func() { _ = p.server.Serve(ln) }()
+	server := &http.Server{Handler: http.HandlerFunc(p.handleProxy), ReadHeaderTimeout: 30 * time.Second}
+	p.server = server
+	go func() {
+		// A Serve failure must not leave Running() reporting a dead
+		// listener as up.
+		if err := server.Serve(ln); err != nil && err != http.ErrServerClosed {
+			p.mu.Lock()
+			if p.server == server {
+				p.server = nil
+				p.listener = nil
+				p.addr = ""
+			}
+			p.mu.Unlock()
+		}
+	}()
 	return nil
 }
 
@@ -98,6 +115,10 @@ func (p *Proxy) stopLocked() {
 	if p.listener != nil {
 		_ = p.listener.Close()
 		p.listener = nil
+	}
+	for conn := range p.conns {
+		_ = conn.Close()
+		delete(p.conns, conn)
 	}
 	p.addr = ""
 }
@@ -163,7 +184,18 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	defer conn.Close()
+	p.mu.Lock()
+	if p.conns == nil {
+		p.conns = map[net.Conn]struct{}{}
+	}
+	p.conns[conn] = struct{}{}
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		delete(p.conns, conn)
+		p.mu.Unlock()
+		_ = conn.Close()
+	}()
 	if _, err := io.WriteString(buf, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
 	}
@@ -286,9 +318,10 @@ func stripHopByHop(h http.Header) {
 }
 
 type singleConnListener struct {
-	conn net.Conn
-	once sync.Once
-	done chan struct{}
+	conn      net.Conn
+	once      sync.Once
+	closeOnce sync.Once
+	done      chan struct{}
 }
 
 func (l *singleConnListener) Accept() (net.Conn, error) {
@@ -302,12 +335,10 @@ func (l *singleConnListener) Accept() (net.Conn, error) {
 }
 
 func (l *singleConnListener) Close() error {
-	l.once.Do(func() {})
-	select {
-	case <-l.done:
-	default:
-		close(l.done)
-	}
+	// Separate Once: sharing Accept's Once and closing done via a
+	// select/default check raced two concurrent Close calls into a
+	// double-close panic.
+	l.closeOnce.Do(func() { close(l.done) })
 	return l.conn.Close()
 }
 func (l *singleConnListener) Addr() net.Addr { return l.conn.LocalAddr() }

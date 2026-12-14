@@ -153,9 +153,9 @@ func (s *Server) mitmProxy() (*safety.Proxy, *safety.CA, error) {
 			ModelID:      c.Host,
 			StatusCode:   c.StatusCode,
 			LatencyMS:    c.LatencyMS,
-			ErrorMessage: c.Error,
+			ErrorMessage: scrubSecrets(c.Error),
 			Request:      c.ReqPreview,
-			RouteNote:    c.Method + " " + c.URL,
+			RouteNote:    c.Method + " " + scrubURLForDisplay(c.URL),
 		})
 	})
 	return s.safetyProxy, ca, nil

@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"airoute/server/internal/catalog"
+	"airoute/server/internal/guardrails"
 	"airoute/server/internal/oauthflow"
 	"airoute/server/internal/provider/adapt"
 	"airoute/server/internal/provider/openai"
@@ -24,7 +25,7 @@ func (s *Server) gatewayMessages(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) countTokens(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorize(w, r); !ok {
+	if _, ok := s.authorizeScope(w, r, "chat"); !ok {
 		return
 	}
 	body, err := readBody(r, 2<<20)
@@ -40,11 +41,11 @@ func (s *Server) countTokens(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) gatewayResponses(w http.ResponseWriter, r *http.Request) {
-	s.gatewayTranslated(w, r, "responses")
+	s.gatewayResponsesStored(w, r)
 }
 
 func (s *Server) gatewayTranslated(w http.ResponseWriter, r *http.Request, format string) {
-	keyID, ok := s.authorize(w, r)
+	keyID, ok := s.authorizeScope(w, r, "chat")
 	if !ok {
 		return
 	}
@@ -66,12 +67,32 @@ func (s *Server) gatewayTranslated(w http.ResponseWriter, r *http.Request, forma
 		s.failChat(w, "gateway", keyID, model, http.StatusBadRequest, "invalid_request_error", "model_required", "The model field is required.", started)
 		return
 	}
-	plan, err := s.resolveAsked(model)
+	// Idempotency on the raw client body (Anthropic/Responses shape),
+	// then the admission lane; a replay consumes neither. The stored
+	// replay payload is the translated response in this wire format,
+	// scoped by endpoint path in the idempotency key.
+	releaseIdempotency, handled := s.beginIdempotency(w, r, "gateway", keyID, model, raw, started)
+	if handled {
+		return
+	}
+	defer releaseIdempotency()
+	releaseAdmission, admissionOK := s.acquireAdmissionOrFail(w, r, "gateway", keyID, model, started)
+	if !admissionOK {
+		return
+	}
+	defer releaseAdmission()
+	// Rank facts from the converted chat body; the session fallback
+	// also honours a "user" field on the raw body.
+	opts := rankOptionsFor(r, chatBody)
+	if opts.SessionID == "" {
+		opts.SessionID = RoutingSessionID(r, bodyUserField(raw))
+	}
+	plan, err := s.resolveAskedFor(model, opts)
 	if errors.Is(err, store.ErrNotFound) {
 		s.failChat(w, "gateway", keyID, model, http.StatusNotFound, "invalid_request_error", "model_not_found", "The model `"+model+"` does not exist.", started)
 		return
 	}
-	if errors.Is(err, store.ErrFallbackEmpty) || errors.Is(err, store.ErrNoAutoCandidates) {
+	if errors.Is(err, store.ErrFallbackEmpty) || errors.Is(err, store.ErrNoAutoCandidates) || errors.Is(err, store.ErrStrictZeroCost) {
 		s.failChat(w, "gateway", keyID, model, http.StatusBadRequest, "invalid_request_error", "model_not_found", err.Error(), started)
 		return
 	}
@@ -79,16 +100,41 @@ func (s *Server) gatewayTranslated(w http.ResponseWriter, r *http.Request, forma
 		s.failChat(w, "gateway", keyID, model, http.StatusInternalServerError, "server_error", "internal_error", err.Error(), started)
 		return
 	}
-	if err := s.Store.RejectIfOverBudget(keyID); errors.Is(err, store.ErrBudget) {
-		s.failChat(w, "gateway", keyID, model, http.StatusTooManyRequests, "insufficient_quota", "budget_exceeded", err.Error(), started)
-		return
-	} else if err != nil {
-		s.failChat(w, "gateway", keyID, model, http.StatusInternalServerError, "server_error", "internal_error", err.Error(), started)
+	// Key allow-lists, including combo synthesizer/judge routes.
+	if status, code, message := s.filterPlanForKey(keyID, model, &plan); status != 0 {
+		typ := "permission_error"
+		if status >= 500 {
+			typ = "server_error"
+		}
+		s.failChat(w, "gateway", keyID, model, status, typ, code, message, started)
 		return
 	}
-	chatBody = s.decorateChat(r, chatBody)
+	if err := s.checkKeyLimits(keyID); err != nil {
+		status, code := keyPolicyStatus(err)
+		if status == http.StatusForbidden {
+			status, code = http.StatusInternalServerError, "internal_error"
+		}
+		s.failChat(w, "gateway", keyID, model, status, "rate_limit_error", code, err.Error(), started)
+		return
+	}
+	tee := newTeeCapture(w, !stream)
+	w = tee
+	var guardrailCfg guardrails.Config
+	var guardrailOK bool
+	chatBody, guardrailCfg, guardrailOK = s.applyGuardrails(w, r, "gateway", keyID, plan.Asked, chatBody, started)
+	if !guardrailOK {
+		return
+	}
+	var finishGuardrail func()
+	if wrapped, gw := guardrailResponseWriter(w, guardrailCfg); gw != nil {
+		w = wrapped
+		finishGuardrail = func() { gw.finish(tee, guardrailCfg) }
+	}
+	defer s.finalizeChat(r, keyID, raw, plan.SessionID, plan, tee, finishGuardrail)
+	chatBody = s.decorateChatFor(r, chatBody, plan.Asked)
 	r = r.WithContext(withDecision(r.Context(), routeDecision{Asked: plan.Asked, Strategy: plan.Strategy}))
 	if routeplan.IsMultiModel(plan.Strategy) {
+		s.annotatePromptCache(w, plan, promptCacheBody(format, raw, chatBody))
 		// Run the combo in OpenAI shape, then translate the buffered result.
 		rec := newCapture()
 		s.proxyMultiModel(rec, r, "gateway", keyID, plan, forceStream(chatBody, false), started)
@@ -106,10 +152,13 @@ func (s *Server) gatewayTranslated(w http.ResponseWriter, r *http.Request, forma
 		s.writeTranslated(w, format, plan.Asked, rec.buf.Bytes(), stream)
 		return
 	}
-	if hit := s.cacheLookup(r, plan.Asked, chatBody); hit != nil && !stream {
+	if hit, kind := s.cacheLookupForKey(r, keyID, plan.Asked, chatBody); hit != nil && !stream {
+		w.Header().Set("X-WowRouter-Cache", kind)
 		s.writeTranslated(w, format, plan.Asked, hit, false)
 		return
 	}
+	// Exactly one prompt-cache annotation per dispatched request.
+	s.annotatePromptCache(w, plan, promptCacheBody(format, raw, chatBody))
 	routes, err := s.expandRoutes(plan.Routes)
 	if err != nil {
 		s.failChat(w, "gateway", keyID, model, http.StatusInternalServerError, "server_error", "internal_error", err.Error(), started)
@@ -125,7 +174,7 @@ func (s *Server) gatewayTranslated(w http.ResponseWriter, r *http.Request, forma
 			s.failChat(w, "gateway", keyID, route.Model.ID, http.StatusNotFound, "invalid_request_error", "model_not_found", routeBlockedMessage(model, route), started)
 			return
 		}
-		if s.writeTranslatedRoute(w, r, keyID, format, raw, chatBody, route, stream, more, started) {
+		if s.writeTranslatedRoute(w, r, keyID, format, raw, chatBody, route, stream, more, started, plan.Asked) {
 			return
 		}
 	}
@@ -133,18 +182,24 @@ func (s *Server) gatewayTranslated(w http.ResponseWriter, r *http.Request, forma
 }
 
 func (s *Server) resolveAsked(model string) (store.Plan, error) {
-	plan, err := s.Store.ResolvePlan(model)
+	return s.resolveAskedFor(model, routeplan.RankOptions{})
+}
+
+// resolveAskedFor is resolveAsked with per-request rank options
+// (session affinity, query facts) for ResolvePlanFor.
+func (s *Server) resolveAskedFor(model string, opts routeplan.RankOptions) (store.Plan, error) {
+	plan, err := s.Store.ResolvePlanFor(model, opts)
 	if errors.Is(err, store.ErrNotFound) && !strings.Contains(model, "/") {
-		if alt, err2 := s.Store.ResolvePlan("anthropic/" + model); err2 == nil {
+		if alt, err2 := s.Store.ResolvePlanFor("anthropic/"+model, opts); err2 == nil {
 			return alt, nil
 		}
 	}
 	return plan, err
 }
 
-func (s *Server) writeTranslatedRoute(w http.ResponseWriter, r *http.Request, keyID, format string, raw, chatBody []byte, route store.Route, stream, more bool, started time.Time) bool {
+func (s *Server) writeTranslatedRoute(w http.ResponseWriter, r *http.Request, keyID, format string, raw, chatBody []byte, route store.Route, stream, more bool, started time.Time, combo string) bool {
 	if route.Protocol == catalog.ProtocolAnthropic && format == "anthropic" {
-		return s.passAnthropic(w, r, keyID, raw, route, stream, more, started)
+		return s.passAnthropic(w, r, keyID, raw, route, stream, more, started, combo)
 	}
 	if route.Protocol != catalog.ProtocolOpenAIChat {
 		return s.bufferTranslated(w, r, keyID, format, chatBody, route, stream, more, started)
@@ -206,13 +261,13 @@ func (s *Server) writeTranslatedRoute(w http.ResponseWriter, r *http.Request, ke
 	prompt, completion := openai.UsageFromCompletion(payload)
 	stampDecision(w, r, route, prompt, completion)
 	_ = s.addRouteLog(r, store.LogInput{Source: "gateway", RouterKeyID: keyID, ModelID: route.Model.ID, StatusCode: resp.StatusCode, LatencyMS: int(time.Since(started).Milliseconds()), PromptTokens: prompt, CompletionTokens: completion})
-	s.rememberCache(r, askedModel(r, route), chatBody, payload, resp.StatusCode, false)
+	s.rememberCacheForKey(r, keyID, askedModel(r, route), chatBody, payload, resp.StatusCode, false)
 	s.writeTranslated(w, format, route.Model.ID, payload, stream)
 	return true
 }
 
-func (s *Server) passAnthropic(w http.ResponseWriter, r *http.Request, keyID string, raw []byte, route store.Route, stream, more bool, started time.Time) bool {
-	raw = s.decorateAnthropic(r, raw)
+func (s *Server) passAnthropic(w http.ResponseWriter, r *http.Request, keyID string, raw []byte, route store.Route, stream, more bool, started time.Time, combo string) bool {
+	raw = s.decorateAnthropicFor(r, raw, combo)
 	upstream, err := rewriteAnthropicModel(raw, route.Model.UpstreamID)
 	if err != nil {
 		if more {
@@ -242,15 +297,17 @@ func (s *Server) passAnthropic(w http.ResponseWriter, r *http.Request, keyID str
 	}
 	resp, err := s.OpenAI.Send(r.Context(), http.MethodPost, adapt.AnthropicURL(route.BaseURL), upstream, header)
 	if err != nil {
+		_ = s.addRouteLog(r, store.LogInput{Source: "gateway", RouterKeyID: keyID, ModelID: route.Model.ID, StatusCode: http.StatusBadGateway, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: err.Error()})
 		return !more
 	}
 	defer resp.Body.Close()
 	s.noteQuota(route, resp.StatusCode, resp.Header)
 	if resp.StatusCode >= 400 {
+		payload, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		_ = s.addRouteLog(r, store.LogInput{Source: "gateway", RouterKeyID: keyID, ModelID: route.Model.ID, StatusCode: resp.StatusCode, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: upstreamErrorMessage(payload)})
 		if more {
 			return false
 		}
-		payload, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(resp.StatusCode)
 		_, _ = w.Write(payload)
@@ -261,12 +318,17 @@ func (s *Server) passAnthropic(w http.ResponseWriter, r *http.Request, keyID str
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.Copy(w, resp.Body)
+		// Log so RPM/budget accounting sees the call (tokens unknown
+		// for a relayed stream).
+		_ = s.addRouteLog(r, store.LogInput{Source: "gateway", RouterKeyID: keyID, ModelID: route.Model.ID, StatusCode: http.StatusOK, LatencyMS: int(time.Since(started).Milliseconds())})
 		return true
 	}
 	payload, err := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
 	if err != nil {
 		return !more
 	}
+	_, prompt, completion := adapt.TextFromAnthropic(payload)
+	_ = s.addRouteLog(r, store.LogInput{Source: "gateway", RouterKeyID: keyID, ModelID: route.Model.ID, StatusCode: resp.StatusCode, LatencyMS: int(time.Since(started).Milliseconds()), PromptTokens: prompt, CompletionTokens: completion})
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(payload)
@@ -388,13 +450,18 @@ func forceStream(body []byte, stream bool) []byte {
 }
 
 type capture struct {
-	header http.Header
-	buf    bytes.Buffer
-	Code   int
+	header   http.Header
+	buf      bytes.Buffer
+	Code     int
+	overflow bool
 }
 
+// maxCaptureBuffer bounds a buffered sub-call response; an upstream
+// streaming without limit must not grow memory without bound.
+const maxCaptureBuffer = 32 << 20
+
 func newCapture() *capture {
-	return &capture{header: http.Header{}, Code: http.StatusOK}
+	return &capture{header: http.Header{}}
 }
 
 func (c *capture) Header() http.Header { return c.header }
@@ -402,9 +469,22 @@ func (c *capture) Write(p []byte) (int, error) {
 	if c.Code == 0 {
 		c.Code = http.StatusOK
 	}
+	if c.overflow {
+		return len(p), nil
+	}
+	if c.buf.Len()+len(p) > maxCaptureBuffer {
+		c.overflow = true
+		c.buf.Reset()
+		return len(p), nil
+	}
 	return c.buf.Write(p)
 }
-func (c *capture) WriteHeader(status int) { c.Code = status }
+func (c *capture) WriteHeader(status int) {
+	if c.Code == 0 {
+		c.Code = status // first status wins, like net/http
+	}
+}
+func (c *capture) Flush() {}
 
 func rewriteAnthropicModel(raw []byte, model string) ([]byte, error) {
 	var parsed map[string]any
@@ -413,6 +493,16 @@ func rewriteAnthropicModel(raw []byte, model string) ([]byte, error) {
 	}
 	parsed["model"] = model
 	return json.Marshal(parsed)
+}
+
+// promptCacheBody picks the body that still carries cache_control for
+// prompt-cache annotation: the raw Anthropic body, or the converted
+// chat body for the Responses format.
+func promptCacheBody(format string, raw, chatBody []byte) []byte {
+	if format == "anthropic" {
+		return raw
+	}
+	return chatBody
 }
 
 func askedModel(r *http.Request, route store.Route) string {

@@ -80,7 +80,11 @@ func adaptaWeb(ctx context.Context, model, secret string, body []byte) (int, str
 		return 0, "", err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	raw := streamBody(ctx, resp.Body, resp.StatusCode, 8<<20, func(line string) {
+		if delta, _ := adaptaParseStream([]byte(line)); delta != "" {
+			emitDelta(ctx, delta)
+		}
+	})
 	if resp.StatusCode >= 400 {
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			adaptaEvictSession(clientJWT)
@@ -1643,7 +1647,11 @@ func commandCodeCLIFallback(ctx context.Context, apiKey, wireModel string, doc m
 		return 0, "", err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	raw := streamBody(ctx, resp.Body, resp.StatusCode, 16<<20, func(line string) {
+		if delta, _, err := commandCodeParseCLIStream([]byte(line)); err == nil && delta != "" {
+			emitDelta(ctx, delta)
+		}
+	})
 	if resp.StatusCode >= 400 {
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			return resp.StatusCode, "", fmt.Errorf("command code auth failed (HTTP %d) — check or re-create your Command Code API key: %s", resp.StatusCode, clip(raw))

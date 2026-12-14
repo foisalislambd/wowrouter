@@ -313,6 +313,7 @@ func codexAppChat(ctx context.Context, model, _ string, body []byte) (int, strin
 		switch method {
 		case "item/agentMessage/delta":
 			text.WriteString(doc.Delta)
+			emitDelta(ctx, doc.Delta)
 		case "turn/completed":
 			return true, nil
 		case "error":

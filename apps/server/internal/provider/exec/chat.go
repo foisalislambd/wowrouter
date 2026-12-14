@@ -8,8 +8,11 @@ package exec
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 )
@@ -21,6 +24,10 @@ type Result struct {
 	// UpdatedSecret, when set, is a rotated credential the caller must
 	// persist back to the stored account (copilot-m365 refresh rotation).
 	UpdatedSecret string
+	// ToolCalls holds emulated function calls parsed from the reply text
+	// when the request carried tools (see stream.go). Text has the
+	// <tool_call> blocks removed in that case.
+	ToolCalls []ToolCall
 }
 
 var (
@@ -41,13 +48,97 @@ func httpClient() *http.Client {
 	current := trip
 	tripMu.RUnlock()
 	if current != nil {
-		return &http.Client{Transport: current}
+		return &http.Client{Transport: current, CheckRedirect: redirectGuard}
 	}
-	return &http.Client{Transport: http.DefaultTransport}
+	return &http.Client{Transport: http.DefaultTransport, CheckRedirect: redirectGuard}
+}
+
+// redirectGuard bounds executor redirects: at most 5, never https ->
+// http, never to a private/loopback/link-local literal unless the
+// original target was one, and credential headers are stripped when
+// the host changes (Go only strips Authorization/Cookie itself, not
+// x-api-key and friends).
+func redirectGuard(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("too many redirects")
+	}
+	if len(via) == 0 {
+		return nil
+	}
+	orig := via[0].URL
+	if orig.Scheme == "https" && req.URL.Scheme != "https" {
+		return errors.New("refusing redirect from https to an insecure URL")
+	}
+	if isPrivateLiteral(req.URL) && !isPrivateLiteral(orig) {
+		return errors.New("refusing redirect to a private address")
+	}
+	if !sameHostPort(orig, req.URL) {
+		for name := range req.Header {
+			lower := strings.ToLower(name)
+			if lower == "authorization" || lower == "cookie" ||
+				strings.Contains(lower, "api-key") || strings.Contains(lower, "apikey") ||
+				strings.Contains(lower, "token") || strings.Contains(lower, "secret") ||
+				lower == "x-key" || lower == "xi-api-key" {
+				req.Header.Del(name)
+			}
+		}
+	}
+	return nil
+}
+
+func sameHostPort(a, b *url.URL) bool {
+	return strings.EqualFold(a.Hostname(), b.Hostname()) && effectivePort(a) == effectivePort(b)
+}
+
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
+}
+
+func isPrivateLiteral(u *url.URL) bool {
+	ip := net.ParseIP(u.Hostname())
+	if ip == nil {
+		return strings.EqualFold(u.Hostname(), "localhost")
+	}
+	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+}
+
+type providerBaseURLKey struct{}
+
+// WithProviderBaseURL attaches the operator-configured provider base URL
+// (the panel's Base URL field, already validated on save) to ctx.
+// Executors whose upstream host is operator-configurable — GitLab Duo
+// self-hosted instances — read it as their instance root when the
+// credential JSON and environment do not name one.
+func WithProviderBaseURL(ctx context.Context, baseURL string) context.Context {
+	return context.WithValue(ctx, providerBaseURLKey{}, strings.TrimSpace(baseURL))
+}
+
+func providerBaseURL(ctx context.Context) string {
+	baseURL, _ := ctx.Value(providerBaseURLKey{}).(string)
+	return baseURL
 }
 
 // Chat runs one provider executor. slug is the catalog id.
 func Chat(ctx context.Context, slug, model, secret string, body []byte) (Result, error) {
+	body, allowedTools := prepareToolEmulation(body)
+	result, err := chatDispatch(ctx, slug, model, secret, body)
+	if err == nil && allowedTools != nil {
+		if calls, cleaned := parseToolCalls(result.Text, allowedTools); len(calls) > 0 {
+			result.ToolCalls = calls
+			result.Text = cleaned
+		}
+	}
+	return result, err
+}
+
+func chatDispatch(ctx context.Context, slug, model, secret string, body []byte) (Result, error) {
 	var status int
 	var text string
 	var err error
@@ -151,6 +242,28 @@ func Chat(ctx context.Context, slug, model, secret string, body []byte) (Result,
 		status, text, err = zcodeChat(ctx, model, secret, body)
 	case "qwenwork", "qwenwork-enterprise":
 		status, text, err = qwenworkChat(ctx, slug, model, secret, body)
+	case "replicate":
+		status, text, err = replicateChat(ctx, model, secret, body)
+	case "nlpcloud":
+		status, text, err = nlpcloudChat(ctx, model, secret, body)
+	case "oneminai":
+		status, text, err = oneminaiChat(ctx, model, secret, body)
+	case "trae":
+		status, text, err = traeChat(ctx, model, secret, body)
+	case "freebuff":
+		status, text, err = freebuffChat(ctx, model, secret, body)
+	case "kie":
+		status, text, err = kieChat(ctx, model, secret, body)
+	case "qoder":
+		status, text, err = qoderChat(ctx, model, secret, body)
+	case "dario":
+		status, text, err = darioChat(ctx, model, secret, body)
+	case "grok-cli":
+		status, text, err = grokCLIChat(ctx, model, secret, body)
+	case "minimax-code", "mmcode":
+		status, text, err = minimaxCodeChat(ctx, model, secret, body)
+	case "gitlab", "gitlab-duo":
+		status, text, err = gitlabChat(ctx, model, secret, body)
 	case "renderhour", "adobe-firefly":
 		return Result{Status: http.StatusBadRequest}, fmt.Errorf(
 			"%s is a media-generation provider and does not support chat completions. Use POST /v1/images/generations (or /v1/videos/generations for renderhour)", slug)
@@ -250,9 +363,10 @@ func webClient() *http.Client {
 	current := trip
 	tripMu.RUnlock()
 	if current != nil {
-		return &http.Client{Transport: current}
+		return &http.Client{Transport: current, CheckRedirect: redirectGuard}
 	}
-	return chromeHTTPClient()
+	base := chromeHTTPClient()
+	return &http.Client{Transport: base.Transport, Timeout: base.Timeout, CheckRedirect: redirectGuard}
 }
 
 func cookieHeader(secret string) string {

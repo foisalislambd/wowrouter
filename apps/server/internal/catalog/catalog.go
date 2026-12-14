@@ -75,7 +75,7 @@ func All() []Provider {
 // ConnectKind is how a person adds the provider: apikey, oauth, web, or local.
 func ConnectKind(provider Provider) string {
 	switch provider.Slug {
-	case "auggie", "codex-app-server", "devin-cli", "devin-cli-agentic", "zcode", "zed":
+	case "auggie", "codex-app-server", "devin-cli", "devin-cli-agentic", "zcode", "zed", "dario", "minimax-code":
 		return "local"
 	case "adapta-web", "blackbox-web", "chatgpt-web", "chatgpt-web-codex", "chatplayground",
 		"conol-web", "copilot-m365-web", "devin-desktop", "doubao-web", "gemini-web",

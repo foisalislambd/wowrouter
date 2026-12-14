@@ -27,8 +27,12 @@ func Relay(dst io.Writer, src io.Reader, format Format) error {
 		n, err := src.Read(buf)
 		if n > 0 {
 			observe(parser.Push(buf[:n]))
-			if _, werr := dst.Write(buf[:n]); werr != nil {
+			written, werr := dst.Write(buf[:n])
+			if werr != nil {
 				return werr
+			}
+			if written != n {
+				return io.ErrShortWrite
 			}
 			if f, ok := dst.(flusher); ok {
 				f.Flush()

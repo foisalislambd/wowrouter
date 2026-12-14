@@ -2,11 +2,17 @@ import { PanelPageHeader } from "@/components/layout/panel-page-header";
 import { ConfirmDialog, useToast } from "@/components/ui/feedback";
 import { Link } from "react-router-dom";
 import { hiddenNavHrefs, panelNavItems, saveHiddenNav } from "@/config/panel.config";
+import { RemoteSettingsSection } from "@/components/remote-settings";
 import { SafetySettingsSection } from "@/components/safety-settings";
+import { GuardrailSettingsSection } from "@/components/guardrail-settings";
+import { BackupSettings } from "../components/backup-settings";
+import { SecuritySettings } from "../components/security-settings";
 import { clearActivity, getDesktop, getSafety, getSession, getSettings, saveDesktop, saveFeatures, saveOIDC, savePanelAuth, type Features, type SafetySettings } from "@/lib/api";
 import { useEffect, useState } from "react";
+import { LOCALES, isLocaleCode, useI18n } from "@/lib/i18n";
 
 export default function SettingsPage() {
+  const { t } = useI18n();
   const [dataDir, setDataDir] = useState("");
   const [address, setAddress] = useState("");
   const [logCount, setLogCount] = useState(0);
@@ -24,6 +30,10 @@ export default function SettingsPage() {
   const [issuer, setIssuer] = useState("");
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
+  const [oidcEmails, setOidcEmails] = useState("");
+  const [oidcSubjects, setOidcSubjects] = useState("");
+  const [oidcAllowConfigured, setOidcAllowConfigured] = useState(true);
+  const [oidcEnvAllow, setOidcEnvAllow] = useState(false);
   const [redirectUrl, setRedirectUrl] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
   const [safety, setSafety] = useState<SafetySettings | undefined>(undefined);
@@ -40,6 +50,10 @@ export default function SettingsPage() {
           setOidcOn(result.oidc.enabled);
           setIssuer(result.oidc.issuer || "");
           setClientId(result.oidc.clientId || "");
+          setOidcEmails((result.oidc.allowedEmails || []).join(", "));
+          setOidcSubjects((result.oidc.allowedSubjects || []).join(", "));
+          setOidcAllowConfigured(Boolean(result.oidc.allowListConfigured));
+          setOidcEnvAllow(Boolean(result.oidc.envAllowList));
         }
         setRedirectUrl(result.redirectUrl || "");
       })
@@ -108,8 +122,11 @@ export default function SettingsPage() {
     setError("");
     setAuthMessage("");
     try {
-      const saved = await saveOIDC({ enabled, issuer, clientId, clientSecret });
+      const split = (value: string) => value.split(/[\s,;]+/).map((v) => v.trim()).filter(Boolean);
+      const saved = await saveOIDC({ enabled, issuer, clientId, clientSecret, allowedEmails: split(oidcEmails), allowedSubjects: split(oidcSubjects) });
       setOidcOn(saved.enabled);
+      setOidcAllowConfigured(Boolean(saved.allowListConfigured));
+      setOidcEnvAllow(Boolean(saved.envAllowList));
       setClientSecret("");
       setAuthMessage(saved.enabled ? "OIDC sign-in is on." : "OIDC sign-in is off.");
     } catch (err) {
@@ -152,8 +169,8 @@ export default function SettingsPage() {
   return (
     <div>
       <PanelPageHeader
-        title="Settings"
-        actions={<Link to="/changelog" className="rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 dark:border-gray-700 dark:text-gray-200">Changelog</Link>}
+        title={t("nav.settings")}
+        actions={<Link to="/changelog" className="rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 dark:border-gray-700 dark:text-gray-200">{t("nav.changelog")}</Link>}
       />
       {error && <p className="mb-4 text-sm text-error-500">{error}</p>}
       <div className="panel-card panel-card-body space-y-4">
@@ -217,6 +234,16 @@ export default function SettingsPage() {
             <input value={issuer} onChange={(event) => setIssuer(event.target.value)} placeholder="Issuer URL" className="h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white" />
             <input value={clientId} onChange={(event) => setClientId(event.target.value)} placeholder="Client id" className="h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white" />
             <input type="password" value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} placeholder="Client secret" className="h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white" />
+            <input value={oidcEmails} onChange={(event) => setOidcEmails(event.target.value)} placeholder="Allowed emails, comma separated (or *@domain)" className="h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white" />
+            <input value={oidcSubjects} onChange={(event) => setOidcSubjects(event.target.value)} placeholder="Allowed subjects (sub), comma separated" className="h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white" />
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              Only allow-listed accounts can sign in. Turning OIDC on requires at least one allowed email or subject{oidcEnvAllow ? " (an allow-list is also set by environment variable)" : ""}.
+            </p>
+            {oidcOn && !oidcAllowConfigured && (
+              <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+                Warning: OIDC is on with no allow-list, so any account this issuer authenticates can sign in to the panel. Add allowed emails or subjects and update OIDC.
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => onOIDC(true)} disabled={busy} className="rounded-lg bg-brand-500 px-3 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60">
                 {oidcOn ? "Update OIDC" : "Turn on OIDC"}
@@ -266,7 +293,12 @@ export default function SettingsPage() {
             </button>
           </div>
         </div>
+        <GuardrailSettingsSection />
+        <LanguageChoice />
         <SafetySettingsSection initial={safety} />
+        <RemoteSettingsSection />
+        <SecuritySettings />
+        <BackupSettings />
         <SidebarChoices />
         <div className="border-t border-gray-100 pt-4 dark:border-gray-800">
           <p className="text-xs tracking-wide text-gray-500 uppercase">Background</p>
@@ -279,14 +311,14 @@ export default function SettingsPage() {
           ) : null}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-4 dark:border-gray-800">
-          <p className="text-sm text-gray-600 dark:text-gray-300">{logCount} request logs stored</p>
+          <p className="text-sm text-gray-600 dark:text-gray-300">{t("settings.requestLogs", { count: logCount })}</p>
           <button
             type="button"
             onClick={() => setConfirmClear(true)}
             disabled={busy || logCount === 0}
             className="rounded-lg border border-error-200 px-3 py-2 text-sm font-medium text-error-500 hover:bg-error-50 disabled:opacity-50 dark:border-error-500/30 dark:hover:bg-error-500/10"
           >
-            Clear request logs
+            {t("settings.clearRequestLogs")}
           </button>
         </div>
       </div>
@@ -296,6 +328,7 @@ export default function SettingsPage() {
 }
 
 function SidebarChoices() {
+  const { t } = useI18n();
   const [hidden, setHidden] = useState<string[]>([]);
   useEffect(() => {
     setHidden([...hiddenNavHrefs()]);
@@ -307,16 +340,40 @@ function SidebarChoices() {
   }
   return (
     <div className="border-t border-gray-100 pt-4 dark:border-gray-800">
-      <p className="text-xs tracking-wide text-gray-500 uppercase">Sidebar</p>
-      <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">Hide pages you do not use. Settings stays visible. This choice stays in this browser.</p>
+      <p className="text-xs tracking-wide text-gray-500 uppercase">{t("settings.sidebar")}</p>
+      <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">{t("settings.sidebarHint")}</p>
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
         {panelNavItems.filter((item) => item.href !== "/settings").map((item) => (
           <label key={item.href} className="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-100">
             <input type="checkbox" checked={!hidden.includes(item.href)} onChange={() => toggle(item.href)} />
-            {item.name}
+            {t(item.nameKey)}
           </label>
         ))}
       </div>
+    </div>
+  );
+}
+
+function LanguageChoice() {
+  const { locale, setLocale, t } = useI18n();
+  return (
+    <div className="border-t border-gray-100 pt-4 dark:border-gray-800">
+      <p className="text-xs tracking-wide text-gray-500 uppercase">{t("settings.language")}</p>
+      <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">{t("settings.languageHint")}</p>
+      <select
+        aria-label={t("settings.language")}
+        value={locale}
+        onChange={(event) => {
+          if (isLocaleCode(event.target.value)) setLocale(event.target.value);
+        }}
+        className="mt-3 h-10 rounded-lg border border-gray-200 bg-white px-2 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
+      >
+        {LOCALES.map((item) => (
+          <option key={item.code} value={item.code}>
+            {item.label} ({item.englishName})
+          </option>
+        ))}
+      </select>
     </div>
   );
 }

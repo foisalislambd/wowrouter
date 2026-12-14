@@ -95,7 +95,9 @@ func specialWire(slug string) (Wire, bool) {
 		"twinmind", "uc", "v0-vercel-web", "venice-web", "veoaifree-web",
 		"yuanbao-web", "zai-web", "zed-hosted", "cloudflare-playground",
 		"auggie", "codex-app-server", "devin-cli", "devin-cli-agentic",
-		"zcode", "qwenwork", "qwenwork-enterprise":
+		"zcode", "qwenwork", "qwenwork-enterprise",
+		"replicate", "nlpcloud", "oneminai", "trae", "freebuff", "kie",
+		"qoder", "dario", "grok-cli", "minimax-code", "gitlab", "gitlab-duo":
 		return Wire{Format: FormatExecutor}, true
 	default:
 		return Wire{}, false

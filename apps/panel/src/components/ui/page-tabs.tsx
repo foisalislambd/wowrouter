@@ -55,6 +55,7 @@ export const activityTabs: PageTab[] = [
 export const routeTabs: PageTab[] = [
   { href: "/routing", label: "Combos" },
   { href: "/quota", label: "Quota" },
+  { href: "/routing/settings", label: "Settings & pools" },
 ];
 
 export const endpointTabs: PageTab[] = [

@@ -53,6 +53,17 @@ func parityOverrides() map[string]supportNote {
 		"adobe-firefly":       {Protocol: ProtocolMedia, BaseURL: "https://firefly-3p.ff.adobe.io", Summary: "Adobe Firefly image generation (no chat). Paste the Authorization Bearer token from a signed-in firefly.adobe.com request. Call POST /v1/images/generations.", Models: mediaModels("image", "nano-banana-pro", "nano-banana", "nano-banana-2", "gpt-image-2", "gpt-image-1.5", "flux-2", "flux-pro", "flux-ultra", "seedream-4", "seedream-5-lite", "runway-gen4-image")},
 		"zed":                 {Protocol: ProtocolUnsupported, Summary: "Credential import only, not a chat provider. Use Import on this page to save Zed keychain keys on their own providers. In Docker the host keychain is unreachable; paste keys manually instead.", KeyOptional: true},
 		"kilocode":            {Protocol: ProtocolOpenAIChat, BaseURL: "https://api.kilo.ai/api/openrouter", Summary: "Kilo Code. Sign in with the device code (no OAuth client id needed), or paste a Kilo API key from app.kilo.ai.", KeyOptional: true},
+		"replicate":           {Protocol: ProtocolExecutor, BaseURL: "https://api.replicate.com/v1", Summary: "Replicate predictions API. Paste an API token from replicate.com/account/api-tokens. Model ids are owner/name[:version].", Models: chatModels("meta/meta-llama-3-70b-instruct", "mistralai/mistral-7b-instruct-v0.2")},
+		"nlpcloud":            {Protocol: ProtocolExecutor, BaseURL: "https://api.nlpcloud.io/v1/gpu", Summary: "NLP Cloud chatbot API. Paste an API key (sent as Authorization: Token).", Models: chatModels("chatdolphin", "dolphin", "finetuned-llama-3-70b", "llama-3-1-405b", "llama-3-8b-instruct")},
+		"oneminai":            {Protocol: ProtocolExecutor, BaseURL: "https://api.1min.ai/api/chat-with-ai", Summary: "1min.AI. Paste an API key (sent as API-KEY). Model ids pass through per account plan.", Models: chatModels("gpt-4o-mini")},
+		"trae":                {Protocol: ProtocolExecutor, BaseURL: "https://core-normal.trae.ai/api/remote/v1", Summary: "Trae. Paste the Cloud-IDE-JWT from a signed-in Trae session (about 14-day lifetime; re-paste on expiry), or credential JSON with identity fields. No headless refresh.", Models: chatModels("auto", "work", "gemini-3.1-pro", "gemini-3-flash-solo", "minimax-m3", "minimax-m2.7", "kimi-k2.5", "gpt-5.4", "gpt-5.2")},
+		"freebuff":            {Protocol: ProtocolExecutor, BaseURL: "https://www.codebuff.com/api/v1", Summary: "Freebuff (Codebuff free tier). Paste your Freebuff/Codebuff auth token. Session + agent-run handshake is done per request.", Models: chatModels("deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro", "openai/gpt-5.6-luna", "minimax/minimax-m3", "mimo/mimo-v2.5", "z-ai/glm-5.2", "crof/kimi-k3-eco", "anthropic/claude-fable-5", "meta/muse-spark-1.2-contributor")},
+		"kie":                 {Protocol: ProtocolExecutor, BaseURL: "https://api.kie.ai/v1", Summary: "KIE.AI. Paste an API key. Chat uses the OpenAI-compatible /v1/chat/completions endpoint, as in OmniRoute.", Models: chatModels("claude-fable-5", "claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5", "gpt-5-6-sol", "gpt-5-6-terra", "gpt-5-6-luna", "gemini-3-1-pro", "gemini-3-7-flash", "grok-4-6")},
+		"qoder":               {Protocol: ProtocolExecutor, BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", Summary: "Qoder. A PAT (pt-...) runs through the local qodercli binary (install from qoder.com or set CLI_QODER_BIN; no caller tools/images on that path). A DashScope API key uses the OpenAI-compatible HTTP endpoint.", Models: chatModels("qwen3.8-max-preview", "qwen3.7-max", "qwen3.7-plus", "kimi-k3", "kimi-k2.7-code", "glm-5.2", "deepseek-v4-pro", "deepseek-v4-flash", "minimax-m3", "smodel", "cmodel")},
+		"grok-cli":            {Protocol: ProtocolExecutor, BaseURL: "https://cli-chat-proxy.grok.com/v1", Summary: "Grok Build. Sign in with OAuth, or paste a Grok CLI access token / ~/.grok/auth.json. Requests go to the Responses API with Grok CLI session headers.", Models: chatModels("grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5", "grok-code-fast-1")},
+		"minimax-code":        {Protocol: ProtocolExecutor, BaseURL: "https://agent.minimax.io", Summary: "MiniMax Code. Run `mcode login` on this machine (profile ~/.minimax is read and refreshed), or paste an access token. In Docker mount the profile or paste a token.", KeyOptional: true, Models: chatModels("MiniMax-M3.1-Flash", "MiniMax-M3")},
+		"gitlab":              {Protocol: ProtocolExecutor, BaseURL: "https://gitlab.com", Summary: "GitLab Duo. Paste an OAuth access token or PAT (Premium/Ultimate). Self-hosted: set the provider base URL, baseUrl in the credential JSON, or GITLAB_INSTANCE_URL.", Models: chatModels("claude-sonnet-4-6", "claude-haiku-4-5")},
+		"gitlab-duo":          {Protocol: ProtocolExecutor, BaseURL: "https://gitlab.com", Summary: "GitLab Duo. Paste an OAuth access token or PAT (Premium/Ultimate). Self-hosted: set the provider base URL, baseUrl in the credential JSON, or GITLAB_INSTANCE_URL.", Models: chatModels("claude-sonnet-4-6", "claude-haiku-4-5")},
 	}
 }
 
@@ -89,6 +100,12 @@ func parityProviders() []Provider {
 			DefaultBaseURL: "https://lightning.ai/api/v1", DocsURL: "https://lightning.ai",
 			Summary: "Lightning AI. OpenAI-compatible API. Paste an API key.", Category: "apikey",
 			Models: chatModels("deepseek-v4.1-flash"),
+		},
+		{
+			Slug: "dario", DisplayName: "Dario (local)", Protocol: ProtocolExecutor,
+			DefaultBaseURL: "http://127.0.0.1:3456", DocsURL: "https://www.npmjs.com/package/@askalf/dario",
+			Summary: "Local Dario proxy (@askalf/dario) using your own Claude Pro/Max subscription. Install and start it on this machine (default port 3456), or set DARIO_HOST/DARIO_PORT, or paste its base URL. No key stored by WowRouter.", Category: "local", KeyOptional: true,
+			Models: chatModels("claude-sonnet-5", "claude-opus-5", "claude-haiku-4-5"),
 		},
 		{
 			Slug: "uncensored-chat", DisplayName: "Uncensored Chat", Protocol: ProtocolOpenAIChat,
