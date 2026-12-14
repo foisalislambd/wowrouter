@@ -34,8 +34,12 @@ jobs:
       # v4.0.5, utls v1.8.1, x/net); after bumping Go to 1.26.12 and
       # the affected modules it reports "No vulnerabilities found",
       # so it runs as a real gate (no continue-on-error).
+      # govulncheck needs a go.mod in the working directory; the repo
+      # root only has go.work, so run it inside the server module
+      # (from the root it fails with "govulncheck: no go.mod file").
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./apps/server/...
+        working-directory: apps/server
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
       - name: CLI tests
         run: node --test packages/cli/bin/wowrouter.test.js scripts/publish_npm.test.mjs
