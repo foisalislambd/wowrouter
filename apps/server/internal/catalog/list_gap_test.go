@@ -66,7 +66,7 @@ func catalogBaseURL(slug, raw string) error {
 		return nil
 	}
 	switch strings.TrimRight(raw, "/") {
-	case "auggie://cli/stdio", "devin://acp/stdio", "zcode://app-server/stdio", "codex-app-server://cli/websocket",
+	case "auggie://cli/stdio", "devin://acp/stdio", "devin://cli/stdio", "zcode://app-server/stdio", "codex-app-server://cli/websocket",
 		"minimax-code://gateway":
 		return nil
 	}

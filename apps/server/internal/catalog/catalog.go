@@ -74,6 +74,18 @@ func All() []Provider {
 // SupportsChat reports protocols the combo and auto ranker can call.
 // ConnectKind is how a person adds the provider: apikey, oauth, web, or local.
 func ConnectKind(provider Provider) string {
+	switch provider.Slug {
+	case "auggie", "codex-app-server", "devin-cli", "devin-cli-agentic", "zcode", "zed":
+		return "local"
+	case "adapta-web", "blackbox-web", "chatgpt-web", "chatgpt-web-codex", "chatplayground",
+		"conol-web", "copilot-m365-web", "devin-desktop", "doubao-web", "gemini-web",
+		"huggingchat", "hyperagent", "inner-ai", "kimi-web", "lmarena", "maxai",
+		"muse-spark-web", "notion-web", "notrack-web", "perplexity-web", "poe-web",
+		"promptql", "syntx", "tencent-aistudio-web", "tinycms-web", "twinmind", "uc",
+		"v0-vercel-web", "venice-web", "veoaifree-web", "yuanbao-web", "zai-web",
+		"zed-hosted", "adobe-firefly":
+		return "web"
+	}
 	switch provider.Protocol {
 	case ProtocolOllama:
 		return "local"
@@ -120,7 +132,9 @@ func mergeExtra(providers []Provider) []Provider {
 	for _, provider := range providers {
 		seen[provider.Slug] = true
 	}
-	for _, provider := range append(append(extraProviders(), missingProviders()...), listGapProviders()...) {
+	// listGapProviders before parityProviders: both define teamorouter and
+	// the list-gap entry is richer (model list), so it wins the dedupe.
+	for _, provider := range append(append(append(extraProviders(), missingProviders()...), listGapProviders()...), parityProviders()...) {
 		if seen[provider.Slug] {
 			continue
 		}
@@ -154,8 +168,8 @@ func UsesSessionCookie(slug string) bool {
 	case "blackbox-web", "chatgpt-web", "chatgpt-web-codex", "claude-web",
 		"conol-web", "copilot-m365-web", "copilot-web", "doubao-web", "gemini-web",
 		"grok-web", "huggingchat", "hyperagent", "lmarena", "muse-spark-web",
-		"notion-web", "perplexity-web", "t3-web", "tencent-aistudio-web",
-		"yuanbao-web", "zenmux-free":
+		"notion-web", "notrack-web", "perplexity-web", "poe-web", "t3-web", "tencent-aistudio-web",
+		"uc", "v0-vercel-web", "venice-web", "veoaifree-web", "yuanbao-web", "zenmux-free":
 		return true
 	default:
 		return false

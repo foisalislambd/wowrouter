@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -17,6 +18,10 @@ const (
 )
 
 func (s *Server) allowPanel(w http.ResponseWriter, r *http.Request) bool {
+	if stateChanging(r.Method) && panelAPI(r.URL.Path) && !loopbackMutation(r) {
+		writeAPIError(w, http.StatusForbidden, "State-changing panel and API requests are only accepted from localhost. Open the panel at http://127.0.0.1 or http://localhost, and reject any other Host or Origin.")
+		return false
+	}
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		return true
 	}
@@ -214,6 +219,71 @@ func (s *Server) noteLoginFailure(ip string) {
 		s.loginAttempts = map[string][]time.Time{}
 	}
 	s.loginAttempts[ip] = append(s.loginAttempts[ip], time.Now())
+}
+
+func stateChanging(method string) bool {
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
+}
+
+// panelAPI is the panel and its machine API. The public /v1 gateway stays
+// reachable with a router key so remote clients can call chat.
+func panelAPI(path string) bool {
+	return strings.HasPrefix(path, "/api/") || path == "/mcp" || strings.HasPrefix(path, "/mcp/")
+}
+
+// loopbackMutation accepts only a literal loopback Host, and the same for
+// Origin and Referer when the browser sends them. DNS-rebinding names
+// (127.0.0.1.attacker.example, decimal IPs, localhost.evil.com) are rejected.
+func loopbackMutation(r *http.Request) bool {
+	if !loopbackHost(requestHost(r)) {
+		return false
+	}
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+		parsed, err := url.Parse(origin)
+		if err != nil || !loopbackHost(parsed.Host) {
+			return false
+		}
+	}
+	if referer := strings.TrimSpace(r.Header.Get("Referer")); referer != "" {
+		parsed, err := url.Parse(referer)
+		if err != nil || !loopbackHost(parsed.Host) {
+			return false
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))) {
+	case "", "same-origin", "none":
+		return true
+	default:
+		return false
+	}
+}
+
+func requestHost(r *http.Request) string {
+	if strings.TrimSpace(r.Host) != "" {
+		return r.Host
+	}
+	return r.URL.Host
+}
+
+func loopbackHost(hostport string) bool {
+	host := strings.TrimSpace(hostport)
+	if host == "" {
+		return false
+	}
+	if parsed, _, err := net.SplitHostPort(host); err == nil {
+		host = parsed
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func clientIP(r *http.Request) string {

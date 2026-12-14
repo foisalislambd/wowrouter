@@ -2,7 +2,7 @@
 
 This table lists every page under OmniRoute `src/app/(dashboard)/dashboard/**/page.tsx` on the cheaper-inference/OmniRoute tree, plus the sidebar groups in `src/shared/constants/sidebarVisibility/sections.ts`. WowRouter reimplements the behavior. It does not copy OmniRoute's files.
 
-Count: **124** dashboard page routes. **111** have a working WowRouter page or a section of one. **13** stay skipped. The reasons are in the last section. The panel password is still off until Settings turns it on.
+Count: **124** dashboard page routes. All **124** have a working WowRouter page or a section of one. The 13 formerly skipped safety-sensitive pages (MITM, relay, plugins, radar, leaderboard, embedded services) now exist behind off-by-default Settings toggles with warnings; see "Safety-gated features" below. The panel password is still off until Settings turns it on.
 
 WowRouter groups the pages so the sidebar stays short. A row that says "section of" is the same feature, reached from that page.
 
@@ -30,23 +30,23 @@ WowRouter groups the pages so the sidebar stays short. A row that says "section 
 | `/dashboard/context/combos` | `/compression` | One global mode. Per-combo compressors are not separate pipelines |
 | `/dashboard/context/caveman` | `/compression` mode `caveman` | Drops filler words |
 | `/dashboard/context/rtk` | `/compression` mode `rtk` | Drops shell prompt lines |
-| `/dashboard/context/headroom` | `/compression` mode `headroom` | Keeps code fences, the opening and closing sentences, and the most specific remaining sentences. Repeated log lines collapse |
+| `/dashboard/context/headroom` | `/compression` mode `headroom` | Headroom sidecar POST /v1/compress (default port 8788, WOWROUTER_HEADROOM_URL); local tabular compaction fallback when none answers |
 | `/dashboard/context/session-dedup` | `/compression` mode `dedup` | Drops repeated lines |
 | `/dashboard/context/ccr` | `/compression` mode `terse` | Short local rewrite. No code-compression model is bundled |
 | `/dashboard/context/lite` | `/compression` mode `light` | Squeezes whitespace |
 | `/dashboard/context/aggressive` | `/compression` mode `terse` | Caveman plus a length cap |
 | `/dashboard/context/ultra` | `/compression` mode `ultra` | Shorter cap |
-| `/dashboard/context/llmlingua` | `/compression` | Not bundled. LLMLingua needs a downloaded model |
-| `/dashboard/context/omniglyph` | `/compression` | Not bundled. No glyph encoder ships with WowRouter |
+| `/dashboard/context/llmlingua` | `/compression` mode `llmlingua` | Sidecar (WOWROUTER_LLMLINGUA_URL) or on-demand weight download with progress; labelled heuristic fallback until configured. Weights never bundled |
+| `/dashboard/context/omniglyph` | `/compression` mode `omniglyph` | Sidecar only (WOWROUTER_OMNIGLYPH_URL); without one it reports a setup error instead of faking compression |
 | `/dashboard/compression` | `/compression` | Preview any bundled mode |
 | `/dashboard/compression/studio` | `/compression` | The preview is the studio |
 | `/dashboard/compression/exclusions` | `/compression` | Tool calls and non-text parts are left unchanged |
 | `/dashboard/compression/live` | `/activity` | A compressed call is still a normal activity row |
 | `/dashboard/cli-code` | `/clients` | Copy-paste and confirmed config writes |
 | `/dashboard/cli-code/[id]` | `/clients` | One client card |
-| `/dashboard/cli-agents` | `/agents` | A note only. The shell is not launched |
-| `/dashboard/cli-agents/[id]` | `/agents` | Same note |
-| `/dashboard/acp-agents` | `/agents` kind `acp` | Record only. Private ACP sockets are not implemented |
+| `/dashboard/cli-agents` | `/agents` | Notes, plus local CLI executors (Auggie, Codex app-server, Devin CLI, ZCode). Those executors stay off until Settings enables local CLI executors and allow-lists the binary. They are not the shell gate. |
+| `/dashboard/cli-agents/[id]` | `/agents` | Same |
+| `/dashboard/acp-agents` | `/agents` kind `acp` | Devin CLI agentic mode speaks ACP over stdio to the local `devin` binary. It uses the local CLI executor gate (off by default), not an open ACP socket. |
 | `/dashboard/cloud-agents` | `/agents` and providers Jules, Devin, Codex Cloud | A chat call opens a session when that provider is on |
 | `/dashboard/conductor` | `/routing` | Combo order is the conductor. It does not spawn processes |
 | `/dashboard/orchestration` | `/routing` | Same |
@@ -118,26 +118,26 @@ WowRouter groups the pages so the sidebar stays short. A row that says "section 
 | `/dashboard/media-providers/[kind]/[id]` | `/providers/:slug` | |
 | `/dashboard/profile` | `/usage` | Local counts only |
 | `/dashboard/tokens` | `/keys` | |
-| `/dashboard/providers/services` | skipped | Embedding another app would be an open proxy. `/services` stores a bookmark and opens it directly |
+| `/dashboard/providers/services` | `/providers/services` | Embedded services through the allow-list service proxy (off by default in Settings); never an open proxy |
 | `/dashboard/tools/traffic-inspector` | `/activity/:id` | Stored request JSON. No packet capture |
-| `/dashboard/system/mitm-proxy` | skipped | TLS interception. See below |
-| `/dashboard/system/1proxy` | skipped | A second proxy in front of arbitrary traffic |
-| `/dashboard/plugins` | skipped | Loading plugin code |
-| `/dashboard/plugins/[name]/config` | skipped | Same |
-| `/dashboard/radar` | skipped | Remote offer and intel feeds |
-| `/dashboard/radar/combos` | skipped | Same |
-| `/dashboard/radar/intel` | skipped | Same |
-| `/dashboard/radar/offers` | skipped | Same |
-| `/dashboard/radar/setup` | skipped | Same |
-| `/dashboard/leaderboard` | skipped | Would upload usage |
-| `/dashboard/gamification/admin` | skipped | Same |
-| `/dashboard/relay` | skipped | Relaying arbitrary third-party traffic |
+| `/dashboard/system/mitm-proxy` | `/settings` safety section | MITM proxy with local CA, off by default, localhost-bound, captures in Activity |
+| `/dashboard/system/1proxy` | `/settings` safety section | Allow-list relay only, off by default |
+| `/dashboard/plugins` | `/settings` safety section | Plugins from a user-chosen local folder only, manifest + permissions shown, per-plugin enable, off by default |
+| `/dashboard/plugins/[name]/config` | `/settings` safety section | Same |
+| `/dashboard/radar` | `/settings` safety section | Local radar from stored usage; sharing is a separate opt-in to a user-configured URL |
+| `/dashboard/radar/combos` | `/settings` safety section | Same |
+| `/dashboard/radar/intel` | `/settings` safety section | Same |
+| `/dashboard/radar/offers` | `/settings` safety section | Same |
+| `/dashboard/radar/setup` | `/settings` safety section | Same |
+| `/dashboard/leaderboard` | `/settings` safety section | Local leaderboard; nothing uploads unless sharing is opted in |
+| `/dashboard/gamification/admin` | `/settings` safety section | Local levels/badges from usage |
+| `/dashboard/relay` | `/settings` safety section | Allow-list relay only, off by default |
 
 Sidebar groups in OmniRoute (Home, OmniProxy, Compression, Tools, Integrations, Proxy, Analytics, Logs, System, Costs, Audit, Devtools, Agentic, Gamification, Media, Batch, Configuration, Help) are the sections Router, Work, Access, Observe, and System in the WowRouter sidebar.
 
 ## Public sign-in clients
 
-Codex, xAI, Kimi Code, Claude Code, Antigravity, and GitHub Copilot sign in with the same public PKCE or device client identifiers OmniRoute ships. Those identifiers are installed-app client ids, not per-user secrets. Leave the client id field empty. `CODEX_OAUTH_CLIENT_ID`, `XAI_OAUTH_CLIENT_ID`, `KIMI_CODING_OAUTH_CLIENT_ID`, `CLAUDE_OAUTH_CLIENT_ID`, `ANTIGRAVITY_OAUTH_CLIENT_ID`, `ANTIGRAVITY_OAUTH_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, and `GHE_COPILOT_OAUTH_CLIENT_ID` replace the default when set. Kilo Code does not publish a client id, so that button still needs `KILOCODE_OAUTH_CLIENT_ID`.
+Codex, xAI, Kimi Code, Claude Code, Antigravity, and GitHub Copilot sign in with the same public PKCE or device client identifiers OmniRoute ships. Those identifiers are installed-app client ids, not per-user secrets. Leave the client id field empty. `CODEX_OAUTH_CLIENT_ID`, `XAI_OAUTH_CLIENT_ID`, `KIMI_CODING_OAUTH_CLIENT_ID`, `CLAUDE_OAUTH_CLIENT_ID`, `ANTIGRAVITY_OAUTH_CLIENT_ID`, `ANTIGRAVITY_OAUTH_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, and `GHE_COPILOT_OAUTH_CLIENT_ID` replace the default when set. Kilo Code's device sign-in needs no OAuth client id at all (OmniRoute ships none either); `KILOCODE_OAUTH_CLIENT_ID` is not required, and pasting a Kilo API key from app.kilo.ai also works.
 
 Claude Code's redirect is `https://platform.claude.com/oauth/code/callback`. After the browser lands there, paste the callback URL back into the provider page. A saved refresh token is exchanged on the next 401 for every provider, not only device-code providers.
 
@@ -166,53 +166,50 @@ WowRouter no longer sends every OpenAI-shaped provider to `base + /chat/completi
 - GitHub Copilot exchanges a `gho_` token at `https://api.github.com/copilot_internal/v2/token` and sends the Copilot CLI editor headers. Device sign-in uses GitHub's published Copilot client id unless `GITHUB_OAUTH_CLIENT_ID` is set.
 - Claude Code OAuth tokens (`sk-ant-oat…` or a refresh token) send `anthropic-beta: claude-code-20250219,oauth-2025-04-20`. That header is also applied when native Anthropic passthrough skips the OpenAI decorator. Compression and memory still run on the Anthropic body.
 - Shared providers send their required headers (OpenRouter referer and title, Cline, Kilo, Qoder, CodeBuddy, Perplexity, RouteWay, and the others in `catalog/headers.go`). A provider page can add a JSON object of extra headers. A name you set replaces the built-in value.
-- Grok web, DeepSeek web, Claude web, and T3 web send the site's own request, with a Chrome TLS fingerprint. ChatGPT web stays off because OmniRoute drives it with Playwright and this image does not include a browser. Gemini web stays off because the page protocol is batchexecute. Perplexity web stays off because its session still needs that site's private payload. The other web-login entries in the table below stay off for the same reason: there is no stable HTTP chat call. **Using a signed-in website from a third-party router can violate that site's terms.**
+- Web-login executors send each site's own request with a Chrome TLS fingerprint and guided cookie/token paste. ChatGPT web and a few others can use the optional browser transport (off by default, `WOWROUTER_BROWSER_TRANSPORT=1`, see `Dockerfile.browser`); the base binary and default Docker image ship no browser. **Using a signed-in website from a third-party router can violate that site's terms.**
 - Cursor and Cursor API call `api2.cursor.sh` AgentService/Run with the Connect protobuf body OmniRoute encodes.
 - Kiro and Amazon Q call `generateAssistantResponse` and read the EventStream reply. Antigravity and agy call Cloud Code Assist `streamGenerateContent`.
-- xAI, Kimi Code, Codex, Claude Code, Antigravity, Grok CLI, Openference, RenderHour, and Muse Code sign in with the public client id. Leave the client id empty. Kilo Code still needs `KILOCODE_OAUTH_CLIENT_ID`.
+- xAI, Kimi Code, Codex, Claude Code, Antigravity, Grok CLI, Openference, RenderHour, and Muse Code sign in with the public client id. Leave the client id empty. Kilo Code device sign-in needs no client id; token paste from app.kilo.ai also works.
 - Moved bases, checked live: Arcee is `https://api.arcee.ai/api/v1` (`conductor.arcee.ai` does not resolve). FreeTheAi is `https://api.freetheai.org/v1` (`.xyz` returns 530). Gitlawb is `https://api.twigpine.com/v1` (the old path returns 404). SiliconFlow's default is the global host `https://api.siliconflow.com/v1`, and SiliconFlow China keeps `https://api.siliconflow.cn/v1`. Both SiliconFlow hosts answer an unauthenticated models call with the same invalid-token error.
 
 The catalog also includes the OpenAI-compatible providers that were in OmniRoute and missing here. `auto` is not a provider. It remains the local router profile.
 
-## What stays deferred
+## Multi-model strategies, compression, MCP, and CLI
 
-These are the gaps that are still intentional:
+- **Fusion** runs every combo model in parallel and a configurable synthesizer merges the answers. **Pipeline** chains steps with per-step prompt templates (`{{input}}`, `{{previous}}`). A step may be another combo (`fallback/name`, a combo-ref). Intermediate steps retry HTTP 429/502/503/504 up to `maxRetries` (default 0, same as OmniRoute) with `retryDelayMs` (default 1000 when retries are on). **Jev** asks TypeSafe System One (the `typesafe` provider key) which preference-list models may run: probability floor 0.15, confidence floor 0.65, at most 4 admitted targets, winner first and the rest in the user's order, then sequential attempts. Low confidence or no Jev key falls open to the full preference list. **Judge** is the separate parallel mode: every candidate runs, a judge scores them, and the best answer is returned. Streaming clients see the final step stream. Circuit breaker, model lockout, quota, per-key budget, and cost tracking apply to every sub-call, and each sub-call is logged in Activity under the parent. Configure them in Routing, the CLI `strategies` command, or MCP combo tools.
+- **Compression**: `llmlingua` (sidecar via `WOWROUTER_LLMLINGUA_URL`, or on-demand weight download with panel progress; labelled heuristic fallback until a sidecar runs the weights), `omniglyph` (sidecar via `WOWROUTER_OMNIGLYPH_URL`; setup error without one, never a text-only fake), and `headroom` (sidecar `POST /v1/compress`, default port 8788, `WOWROUTER_HEADROOM_URL`; local tabular compaction fallback). Weights are never bundled in the npm package or default Docker image.
+- **MCP** covers provider CRUD, key management, combo/strategy management, activity search/export, webhooks, cache, quota, settings, compression, and health. Mutating tools require a panel password, a signed-in session, and a localhost Host (DNS-rebinding names and foreign Origins are rejected).
+- **CLI** (`wowrouter` and the legacy `airoute` alias) covers providers, keys, combos, strategies, activity, webhooks, cache, quota, settings, and compression, with `--json` on every command.
 
-1. **ChatGPT web, Gemini web, and Perplexity web.** ChatGPT web is a Playwright page. Gemini web is batchexecute. Perplexity web still needs that site's private payload on top of a browser fingerprint. They stay off. Grok, DeepSeek, Claude, and T3 web are callable.
-2. **Other web-login and local-binary providers** in the audit table. Each row says why chat is off: a private page protocol, a local CLI binary, or an OAuth token whose chat API is not OpenAI-compatible. They are not sent to `/chat/completions`.
-3. **Fusion, pipeline, and jev routing.** Those strategies run several models and merge or judge the replies. WowRouter now has the single-call strategies OmniRoute lists aside from those three: power-of-two, random, strict random, cost-optimized, reset-aware, expiry-first, context, context relay, cache, last known good, and latency, on top of the quota strategies it already had.
-4. **Kilo Code's client id.** Kilo Code does not publish one. Set `KILOCODE_OAUTH_CLIENT_ID`, or paste a token. The other OAuth providers use the public client id.
-5. **MCP and CLI breadth.** The local MCP server and agent card cover chat, models, providers, usage, combos, quota, health, compression, skills, cost, endpoints, and routing. OmniRoute's larger tool list is mostly its own dashboard admin. The npm CLI adds health, models, providers, chat, embeddings, strategies, and a local compression preview. It does not grow into a second control plane.
-6. **LLMLingua and Omniglyph** still need model weights this repo does not ship. Headroom is a local ranker, not a neural compressor.
+## Safety-gated features
 
-New local routes: `POST /v1/embeddings`, `POST /v1/audio/transcriptions`, `POST /v1/audio/speech`, and `POST /v1/rerank`. Each forwards to the same path on the model's provider, with that provider's auth and headers.
+These exist but are **off by default**. Turning any of them on requires a panel password first. State-changing `/api` and `/mcp` requests are accepted only from a literal loopback Host (`localhost`, `127.0.0.1`, `::1`); a DNS-rebinding name, a decimal IP, or a foreign Origin/Referer is rejected. The public `/v1` gateway is unchanged and still uses the router key.
 
-A circuit opens for a provider after repeated 5xx or connection failures. Three 404, 408, 429, or 5xx responses lock that model without blocking the provider's other models. Rate-limit header cooldowns still apply.
+1. **MITM/TLS interception + traffic capture** (`/api/safety/mitm/*`): local CA with per-OS install/uninstall instructions; captured traffic lands in Activity. No TPROXY/hosts-spoof mode and no WebSocket upgrade through the MITM proxy.
+2. **Embedded service reverse proxy + 1Proxy relay** (`/providers/services`, `/api/safety/relay?url=`): allow-listed hosts only, never an open proxy; buffered responses.
+3. **Plugins**: only a user-chosen local folder, manifest and permissions shown, explicit enable per plugin, external process with timeout and output caps.
+4. **Shell launch** for CLI/ACP/conductor agents: only allow-listed absolute binary paths, no shell interpretation. Preview returns a server-issued one-time token bound to that exact command. A client-supplied `confirmed` flag does not run anything.
+5. **Local CLI executors** (Auggie, Codex app-server, Devin CLI including ACP, ZCode): off by default (`localCliEnabled`). A chat request may spawn the binary only when the setting is on and the absolute path is on `localCliAllowBinaries`, or on the shell allow-list while shell launch is on. This is separate from the shell-run API.
+6. **Radar/leaderboard/gamification**: computed locally from stored usage; sharing is a separate opt-in to a user-configured URL, with no default destination.
 
-## Skipped, and why
+## Honest limits
 
-These are the only gaps. Each one is unsafe or would send data off this computer. A page that merely is not a separate URL is not a gap. It is linked from the page in the table.
-
-1. **TLS interception** (`/dashboard/system/mitm-proxy`). Installing a local certificate authority to read other programs' HTTPS is not an endpoint the user points at a client. It stays out.
-2. **Traffic capture beyond stored requests.** Activity already keeps the request body for a call the router handled. Sniffing other programs is the same risk as MITM.
-3. **Embedded service reverse proxy** (`/dashboard/providers/services`). Proxying another app's UI through WowRouter is an open proxy. Bookmarks open the URL in the browser instead.
-4. **1Proxy / relay.** A general relay in front of arbitrary hosts is the same open-proxy risk.
-5. **Plugin code.** WowRouter does not load or run third-party code. MCP, A2A, webhooks, and skills are the extension points, and skills are text.
-6. **Radar, leaderboard, and gamification admin.** Those flows collect or publish usage outside this machine. Usage, costs, and keys stay local.
-7. **LLMLingua and Omniglyph.** They need model weights this repo does not ship. The compression page says so and previews the local modes.
-8. **Shell launch for CLI, ACP, and conductor.** Starting an arbitrary binary, or speaking a private socket that binary owns, is not a stable API. The Agents page can record the name. Cloud agents with an HTTP API are real providers.
+- The 44 previously-off providers are fixture-tested against OmniRoute's request shapes (request building and stream parsing). **No live-account verification has been done**; each needs a Test connection with a real account before it can be called proven. Some sites may answer a datacenter IP or a non-browser TLS fingerprint with a captcha/challenge; the executors surface that as a clear error instead of fake success.
+- ChatGPT web / chatgpt-web-codex need the optional browser transport for the DOM flow, answer with the account-default model, and the Codex tool tunnel is not implemented (chat text only). Gemini web answers with the account-default model. Muse Spark fresh token minting is browser-only; paste the `ecto1:` token. Z.ai needs a fresh captcha parameter or the browser transport. MaxAI signing is device-bound and may 403 from a datacenter IP. Twinmind refresh needs `firebaseApiKey` in the credential or `TWINMIND_FIREBASE_API_KEY`.
+- Text-only executor results: tool calls are not emulated for web-login providers, and reasoning/citations are dropped where the site returns them separately.
+- LLMLingua/OmniGlyph real execution needs the owner to run sidecars; downloaded LLMLingua weights alone do not execute without an ONNX runtime sidecar.
 
 ## Every OmniRoute provider
 
-This table is the 491-row OmniRoute audit. `working` means a chat call uses a real protocol for that provider. `off` means chat is not sent to `/chat/completions`, and the detail is the reason.
+This table is the OmniRoute audit (490 rows, one duplicated baidu-qianfan row) plus the providers found missing from the catalog (baidu, qianfan, apito, teamorouter, lightning-ai, uncensored-chat). `working` means a chat or media call uses a real protocol for that provider. The 44 previously-off providers now have executors; they are fixture-tested against OmniRoute's request shapes but have **no live-account verification yet** — run Test connection with a real account before relying on one. Web-login providers drive a signed-in website session, which may violate those sites' terms; the owner accepted that risk.
 
 | Provider | Status | Detail |
 | --- | --- | --- |
 | `360ai` | working | Protocol `openai_chat`. 360 AI. |
 | `88api` | working | Protocol `openai_chat`. 88API. |
 | `9router` | working | Protocol `openai_chat`. 9router. |
-| `adapta-web` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
-| `adobe-firefly` | off | RECOMMENDED: firefly.adobe.com signed-in → F12 → Network → click firefly-3p.ff.adobe.io (generate-async or models/discovery) → Request Headers → Authorization → copy the token AFTER 'Bearer ' (starts with eyJ…). Cookie-only from firefly.adobe.com mints a GUEST token → 401/403; only multi-domain IMS cookies (adobelogin.com) or that Bearer JWT work. Unofficial/experimental media + Limits. |
+| `adapta-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
+| `adobe-firefly` | working | Protocol `native_media`. Image generation via POST /v1/images/generations with the firefly.adobe.com Bearer token. Fixture-tested; no live-account verification yet. |
 | `agentrouter` | working | Protocol `openai_chat`. AgentRouter. |
 | `agnes` | working | Protocol `openai_chat`. Agnes AI. |
 | `agnes-cn` | working | Protocol `openai_chat`. Agnes AI (China). |
@@ -248,7 +245,7 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `assemblyai` | working | Protocol `audio_speech`. AssemblyAI. |
 | `atlascloud` | working | Protocol `openai_chat`. Atlas Cloud. |
 | `atria-asi` | working | Protocol `openai_chat`. Atria Dawn. |
-| `auggie` | off | Local passthrough runs the Augment CLI (`auggie`) on this machine.; Augment (Auggie CLI) requires the `auggie` binary installed and authenticated locally (`auggie login`). |
+| `auggie` | working | Protocol `executor`. Local Augment CLI (`auggie login`; AUGGIE_BIN overrides the path). Fixture-tested; no live-account verification yet. |
 | `auriko` | working | Protocol `openai_chat`. Auriko. |
 | `auto` | not a provider | OmniRoute's Auto row is the local zero-config model id. WowRouter keeps `auto` as a routing profile, not a catalog provider. |
 | `aws-polly` | working | Protocol `audio_speech`. AWS Polly. |
@@ -257,6 +254,12 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `bai` | working | Protocol `openai_chat`. b.ai. |
 | `baichuan` | working | Protocol `openai_chat`. Baichuan. |
 | `baidu-qianfan` | working | Protocol `openai_chat`. Baidu (ERNIE). |
+| `baidu` | working | Protocol `openai_chat`. Baidu ERNIE at https://qianfan.baidubce.com/v2/chat/completions. Split out of the duplicated baidu-qianfan audit row; the old slug stays for compatibility. |
+| `qianfan` | working | Protocol `openai_chat`. Baidu Qianfan at https://qianfan.baidubce.com/v2/chat/completions, model list at /v2/models. Split out of the duplicated baidu-qianfan audit row. |
+| `apito` | working | Protocol `anthropic_messages`. Anthropic-format https://gw.apito.ai/v1/messages, x-api-key, model ids pass through. Was missing from the catalog. |
+| `teamorouter` | working | Protocol `openai_chat`. https://api.teamorouter.com/v1, model ids pass through. Was missing from the catalog. |
+| `lightning-ai` | working | Protocol `openai_chat`. https://lightning.ai/api/v1, model deepseek-v4.1-flash. Was missing from the catalog. |
+| `uncensored-chat` | working | Protocol `openai_chat`. https://uncensored.chat/api/v1, model ids pass through. Was missing from the catalog. |
 | `bailian-coding-plan` | working | Protocol `anthropic_messages`. Alibaba Token Plan. |
 | `baseten` | working | Protocol `openai_chat`. Baseten. |
 | `bazaarlink` | working | Protocol `openai_chat`. BazaarLink. |
@@ -267,7 +270,7 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `bilibili-index-translate` | working | Protocol `openai_chat`. Bilibili Index-Translate. |
 | `black-forest-labs` | working | Protocol `native_media`. Black Forest Labs. |
 | `blackbox` | working | Protocol `openai_chat`. Blackbox AI. |
-| `blackbox-web` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `blackbox-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `bluesminds` | working | Protocol `openai_chat`. BluesMinds. |
 | `brave-search` | working | Protocol `search`. Brave Search. |
 | `byteplus` | working | Protocol `openai_chat`. BytePlus ModelArk. |
@@ -279,9 +282,9 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `chat-oripe` | working | Protocol `openai_chat`. Chat Oripe. |
 | `chatanywhere` | working | Protocol `openai_chat`. ChatAnywhere. |
 | `chatgpt` | working | Protocol `openai_chat`. ChatGPT. |
-| `chatgpt-web` | off | ChatGPT web chat is a Playwright browser session on chatgpt.com, not an HTTP API. WowRouter does not ship a browser, so this provider stays off. Driving the signed-in site can violate OpenAI's terms. |
-| `chatgpt-web-codex` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
-| `chatplayground` | off | Unofficial web-login session. WowRouter does not speak this site's private browser protocol, so the entry is hidden from chat. Connecting a web session to a third-party router may violate the site's terms. |
+| `chatgpt-web` | working | Protocol `executor`. Session cookie plus the optional browser transport (off by default; see Dockerfile.browser). Fixture-tested; no live-account verification yet. |
+| `chatgpt-web-codex` | working | Protocol `executor`. Session cookie plus the optional browser transport; chat text only, account-default model. Fixture-tested; no live-account verification yet. |
+| `chatplayground` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `cheaperinference` | working | Protocol `openai_chat`. Cheaper Inference. |
 | `cheapllm-shop` | working | Protocol `openai_chat`. CheapLLM.shop. |
 | `chenzk` | working | Protocol `openai_chat`. Chenzk API. |
@@ -296,24 +299,24 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `closeai-proxy` | working | Protocol `openai_chat`. CloseAI Proxy. |
 | `cloudcode-one` | working | Protocol `openai_chat`. CloudCode.ONE. |
 | `cloudflare-workers-ai` | working | Protocol `openai_chat`. Cloudflare Workers AI. |
-| `cloudflare-playground` | off | Free Cloudflare's AI Playground: GLM 5.2, Kimi K2.7 Code, DeepSeek V4 Pro, gpt-oss-120B and 16 more. No account, no API key.; No credentials required anonymous browser sessions over a reverse-engineered cf_agent WebSocket protocol (Playwright transport).; Cloudflare AI Playground uses a reverse-engineered anonymous WebSocket protocol (no official API). Requires Playwright with a Chromium browser on first reque… |
+| `cloudflare-playground` | working | Protocol `executor`. Anonymous WebSocket, with in-page socket fallback when the browser transport is on. Fixture-tested; no live-account verification yet. |
 | `cloudgpu` | working | Protocol `openai_chat`. CloudGPU. |
 | `clova-studio` | working | Protocol `clova_chat`. Naver CLOVA Studio. |
 | `codebuddy-cn` | working | Protocol `openai_chat`. CodeBuddy CN. |
 | `codebuddy-intl` | working | Protocol `openai_chat`. CodeBuddy Intl. |
 | `codestral` | working | Protocol `openai_chat`. Codestral. |
 | `codex` | working | Protocol `openai_chat`. OpenAI Codex. |
-| `codex-app-server` | off | The Codex CLI app-server manages its own ChatGPT sign-in (~/.codex/auth.json, auto-refreshed). Use u201cSign in with ChatGPTu201d if the CLI is not yet authenticated.; OpenAI Codex (App-Server) drives the Codex CLI's local app-server (JSON-RPC over WebSocket). Requires the codex CLI reachable at the… |
+| `codex-app-server` | working | Protocol `executor`. Local Codex app-server (`codex login`; CODEX_BIN overrides). Fixture-tested; no live-account verification yet. |
 | `codex-cloud` | working | Protocol `openai_chat`. Codex Cloud. |
 | `codex-search` | working | Protocol `search`. Codex Web Search (ChatGPT). |
 | `cohere` | working | Protocol `cohere_chat`. Cohere. |
 | `cometapi` | working | Protocol `openai_chat`. CometAPI. |
 | `comfyui` | working | Protocol `comfy_prompt`. ComfyUI. |
-| `command-code` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `command-code` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `compactif` | working | Protocol `openai_chat`. CompactifAI. |
-| `conol-web` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `conol-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `context7` | working | Protocol `search`. Context7 (library docs). |
-| `copilot-m365-web` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `copilot-m365-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `copilot-web` | working | Protocol `session_token`. Microsoft Copilot Web. |
 | `coralbricks` | working | Protocol `openai_chat`. CoralBricks. |
 | `cortecs` | working | Protocol `openai_chat`. Cortecs. |
@@ -336,9 +339,9 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `deepseek-web` | working | Protocol `executor`. DeepSeek Web. |
 | `demonroute` | working | Protocol `openai_chat`. Demon Route. |
 | `devin` | working | Protocol `cloud_agent`. Devin. |
-| `devin-cli` | off | Requires the Devin CLI binary. Run `devin auth login` to authenticate, or provide your WINDSURF_API_KEY. Install: https://cli.devin.ai |
-| `devin-cli-agentic` | off | Authentication is owned by the official Devin CLI in its isolated bridge volume.; This provider accepts only the official Devin CLI over local ACP stdio and never falls back to another provider. |
-| `devin-desktop` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `devin-cli` | working | Protocol `executor`. Local Devin CLI (`devin auth login`; CLI_DEVIN_BIN overrides). Fixture-tested; no live-account verification yet. |
+| `devin-cli-agentic` | working | Protocol `executor`. Local Devin CLI in an isolated DEVIN_AGENTIC_HOME. Fixture-tested; no live-account verification yet. |
+| `devin-desktop` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `dgrid` | working | Protocol `openai_chat`. DGrid. |
 | `dify` | working | Protocol `openai_chat`. Dify. |
 | `digitalocean` | working | Protocol `openai_chat`. DigitalOcean. |
@@ -347,7 +350,7 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `docker-model-runner` | working | Protocol `openai_chat`. Docker Model Runner. |
 | `dothoosh` | working | Protocol `openai_chat`. DotHoosh. |
 | `doubao` | working | Protocol `openai_chat`. Doubao. |
-| `doubao-web` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `doubao-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `dreamprompting` | working | Protocol `openai_chat`. DreamPrompting. |
 | `duckduckgo-web` | working | Protocol `duck_chat`. DuckDuckGo AI Chat. |
 | `dxnt` | working | Protocol `openai_chat`. DXNT / DX Token. |
@@ -381,7 +384,7 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `g4f-pollinations` | working | Protocol `openai_chat`. g4f.space — Pollinations. |
 | `galadriel` | working | Protocol `openai_chat`. Galadriel. |
 | `gemini` | working | Protocol `openai_chat`. Gemini (Google AI Studio). |
-| `gemini-web` | off | Gemini web chat uses Google's private batchexecute page protocol. There is no stable JSON chat call, so this provider stays off. |
+| `gemini-web` | working | Protocol `executor`. Google cookie, batchexecute StreamGenerate; the account-default model answers. Fixture-tested; no live-account verification yet. |
 | `getgoapi` | working | Protocol `openai_chat`. GoAPI. |
 | `ghe-copilot` | working | Protocol `oauth_device`. GitHub Enterprise Copilot. |
 | `gigachat` | working | Protocol `openai_chat`. GigaChat (Sber). |
@@ -415,9 +418,9 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `hetzner` | working | Protocol `openai_chat`. Hetzner Inference API. |
 | `hostinger` | working | Protocol `openai_chat`. Hostinger AI Router. |
 | `hpc-ai` | working | Protocol `openai_chat`. HPC-AI. |
-| `huggingchat` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `huggingchat` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `huggingface` | working | Protocol `openai_chat`. HuggingFace. |
-| `hyperagent` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `hyperagent` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `hyperbolic` | working | Protocol `openai_chat`. Hyperbolic. |
 | `ideogram` | working | Protocol `openai_chat`. Ideogram. |
 | `iflytek` | working | Protocol `openai_chat`. iFlytek Spark. |
@@ -430,7 +433,7 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `infini-ai` | working | Protocol `openai_chat`. Infini AI. |
 | `infinity` | working | Protocol `openai_chat`. Infinity. |
 | `infron` | working | Protocol `openai_chat`. Infron. |
-| `inner-ai` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `inner-ai` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `internlm` | working | Protocol `openai_chat`. InternLM (Intern-S1). |
 | `inworld` | working | Protocol `audio_speech`. Inworld. |
 | `jamaibase` | working | Protocol `openai_chat`. JamAI Base. |
@@ -448,7 +451,7 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `kimi-coding` | working | Protocol `anthropic_messages`. Kimi Code CLI. |
 | `kimi-coding-apikey` | working | Protocol `openai_chat`. Kimi Code API Key. |
 | `kimi-search` | working | Protocol `search`. Kimi Search. |
-| `kimi-web` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `kimi-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `kiosapi` | working | Protocol `openai_chat`. Kiosapi. |
 | `kiro` | working | Protocol `executor`. Kiro AI. |
 | `koboldcpp` | working | Protocol `openai_chat`. KoboldCpp. |
@@ -469,7 +472,7 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `llm-gateway` | working | Protocol `openai_chat`. LLM Gateway. |
 | `llmtr` | working | Protocol `openai_chat`. LLMTR. |
 | `lm-studio` | working | Protocol `openai_chat`. LM Studio. |
-| `lmarena` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `lmarena` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `logfare` | working | Protocol `openai_chat`. Logfare. |
 | `longcat` | working | Protocol `openai_chat`. LongCat AI. |
 | `lucidity` | working | Protocol `openai_chat`. Lucidity Composite. |
@@ -477,7 +480,7 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `magnific` | working | Protocol `openai_chat`. Magnific. |
 | `maritalk` | working | Protocol `openai_chat`. Maritalk. |
 | `martllm` | working | Protocol `openai_chat`. MartLLM. |
-| `maxai` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `maxai` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `megabrain` | working | Protocol `openai_chat`. MegaBrain. |
 | `meganova-ai` | working | Protocol `openai_chat`. MegaNova AI. |
 | `meldport` | working | Protocol `openai_chat`. Meldport. |
@@ -499,7 +502,7 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `moonshot` | working | Protocol `openai_chat`. Kimi. |
 | `morph` | working | Protocol `openai_chat`. Morph. |
 | `muse-code` | working | Protocol `openai_chat`. Muse Code (Meta). |
-| `muse-spark-web` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `muse-spark-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `nabh-cloud` | working | Protocol `openai_chat`. Nabh Cloud. |
 | `nace` | working | Protocol `systemone`. Nace (Drex Decisions API). |
 | `naga-ac` | working | Protocol `openai_chat`. Naga.ac. |
@@ -514,8 +517,8 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `nimble-search` | working | Protocol `search`. Nimble Search. |
 | `nlpcloud` | working | Protocol `openai_chat`. NLP Cloud. |
 | `nomic` | working | Protocol `embedding`. Nomic. |
-| `notion-web` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
-| `notrack-web` | off | Unofficial web-login session. WowRouter does not speak this site's private browser protocol, so the entry is hidden from chat. Connecting a web session to a third-party router may violate the site's terms. |
+| `notion-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
+| `notrack-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `nous-research` | working | Protocol `openai_chat`. Nous Research. |
 | `novita` | working | Protocol `openai_chat`. Novita AI. |
 | `nscale` | working | Protocol `openai_chat`. nScale. |
@@ -550,20 +553,20 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `perplexity` | working | Protocol `openai_chat`. Perplexity. |
 | `perplexity-agent` | working | Protocol `openai_chat`. Perplexity Agent. |
 | `perplexity-search` | working | Protocol `search`. Perplexity Search. |
-| `perplexity-web` | off | Perplexity's web session answers a normal HTTP client with a challenge. OmniRoute drives that page with a browser TLS session and a private payload. This provider stays off. |
+| `perplexity-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `piapi` | working | Protocol `openai_chat`. PiAPI. |
 | `pioneer` | working | Protocol `openai_chat`. Pioneer AI. |
 | `plamo` | working | Protocol `openai_chat`. PLaMo. |
 | `playht` | working | Protocol `audio_speech`. PlayHT. |
 | `plugsky` | working | Protocol `openai_chat`. Plugsky. |
 | `poe` | working | Protocol `openai_chat`. Poe. |
-| `poe-web` | off | Paste your p-b cookie value from poe.com (DevTools → Application → Cookies → p-b) |
+| `poe-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `poixe-ai` | working | Protocol `openai_chat`. Poixe AI. |
 | `pollinations` | working | Protocol `openai_chat`. Pollinations AI. |
 | `poolside` | working | Protocol `openai_chat`. Poolside. |
 | `predibase` | working | Protocol `openai_chat`. Predibase. |
 | `prisminference` | working | Protocol `openai_chat`. Prism Inference. |
-| `promptql` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `promptql` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `publicai` | working | Protocol `openai_chat`. PublicAI. |
 | `baidu-qianfan` | working | Protocol `openai_chat`. Baidu Qianfan. |
 | `qiniu` | working | Protocol `openai_chat`. Qiniu. |
@@ -571,13 +574,13 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `qwen-cloud` | working | Protocol `openai_chat`. Qwen Cloud. |
 | `qwen-cloud-token-plan` | working | Protocol `openai_chat`. Qwen Cloud Token Plan. |
 | `qwenwork` | working | Protocol `openai_chat`. QwenWork. |
-| `qwenwork-enterprise` | off | QwenWork Enterprise. OAuth provider whose chat protocol is not an OpenAI-compatible URL. Sign-in can store a token, but chat stays off until a supported executor exists. |
+| `qwenwork-enterprise` | working | Protocol `executor`. Enterprise host from the credential or QWENWORK_ENTERPRISE_HOST. Fixture-tested; no live-account verification yet. |
 | `recraft` | working | Protocol `native_media`. Recraft. |
 | `reflection-ai` | working | Protocol `openai_chat`. Reflection AI. |
 | `refuseless` | working | Protocol `openai_chat`. Refuseless. |
 | `regolo` | working | Protocol `openai_chat`. Regolo AI. |
 | `reka` | working | Protocol `openai_chat`. Reka. |
-| `renderhour` | off | RenderHour. OAuth provider whose chat protocol is not an OpenAI-compatible URL. Sign-in can store a token, but chat stays off until a supported executor exists. |
+| `renderhour` | working | Protocol `native_media`. Image and video generation via POST /v1/images/generations and /v1/videos/generations; OAuth or rh_ key. Fixture-tested; no live-account verification yet. |
 | `replicate` | working | Protocol `openai_chat`. Replicate. |
 | `requesty` | working | Protocol `openai_chat`. Requesty. |
 | `rev-ai` | working | Protocol `audio_speech`. Rev AI. |
@@ -620,18 +623,18 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `sumopod` | working | Protocol `openai_chat`. SumoPod. |
 | `synap` | working | Protocol `openai_chat`. Synap402. |
 | `synthetic` | working | Protocol `openai_chat`. Synthetic. |
-| `syntx` | off | Unofficial web-login session. WowRouter does not speak this site's private browser protocol, so the entry is hidden from chat. Connecting a web session to a third-party router may violate the site's terms. |
+| `syntx` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `t3-web` | working | Protocol `executor`. t3.chat (Pro/Free). |
 | `tabbyapi` | working | Protocol `openai_chat`. TabbyAPI. |
 | `tabitoken` | working | Protocol `openai_chat`. TabiToken. |
 | `tavily-search` | working | Protocol `search`. Tavily Search. |
 | `tencent` | working | Protocol `openai_chat`. Tencent Hunyuan. |
-| `tencent-aistudio-web` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `tencent-aistudio-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `tensormesh` | working | Protocol `openai_chat`. Tensormesh. |
 | `the-grid` | working | Protocol `openai_chat`. The Grid. |
 | `thebai` | working | Protocol `openai_chat`. TheB.AI. |
 | `therouter` | working | Protocol `openai_chat`. TheRouter. |
-| `tinycms-web` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `tinycms-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `tinyfish` | working | Protocol `search`. TinyFish Fetch. |
 | `together` | working | Protocol `openai_chat`. Together AI. |
 | `token-kiosk` | working | Protocol `openai_chat`. Token Kiosk. |
@@ -643,10 +646,10 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `trae` | working | Protocol `openai_chat`. Trae. |
 | `triton` | working | Protocol `openai_chat`. NVIDIA Triton. |
 | `ttoken` | working | Protocol `openai_chat`. TTOken. |
-| `twinmind` | off | Unofficial web-login session. WowRouter does not speak this site's private browser protocol, so the entry is hidden from chat. Connecting a web session to a third-party router may violate the site's terms. |
+| `twinmind` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `typesafe` | working | Protocol `systemone`. TypeSafe AI. |
 | `typhoon` | working | Protocol `openai_chat`. Typhoon. |
-| `uc` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `uc` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `uc-direct` | working | Protocol `openai_chat`. UC Direct (uncensored.com). |
 | `udio` | working | Protocol `openai_chat`. Udio. |
 | `uncloseai` | working | Protocol `openai_chat`. UncloseAI. |
@@ -655,11 +658,11 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `unorouter` | working | Protocol `openai_chat`. UnoRouter. |
 | `upstage` | working | Protocol `openai_chat`. Upstage. |
 | `v0-vercel` | working | Protocol `openai_chat`. v0 (Vercel). |
-| `v0-vercel-web` | off | Paste your session cookie from v0.dev (DevTools → Application → Cookies) |
+| `v0-vercel-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `vectoree` | working | Protocol `openai_chat`. Vectoree. |
 | `venice` | working | Protocol `openai_chat`. Venice.ai. |
-| `venice-web` | off | Paste your session cookie from venice.ai (DevTools → Application → Cookies) |
-| `veoaifree-web` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `venice-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
+| `veoaifree-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `vercel-ai-gateway` | working | Protocol `openai_chat`. Vercel AI Gateway. |
 | `vertex-ai` | working | Protocol `gemini_generate`. Vertex AI. |
 | `vertex-partner` | working | Protocol `gemini_generate`. Vertex AI Partners. |
@@ -688,12 +691,12 @@ This table is the 491-row OmniRoute audit. `working` means a chat call uses a re
 | `yi` | working | Protocol `openai_chat`. Yi (01.AI). |
 | `yolo-auto` | working | Protocol `openai_chat`. Yolo-Auto. |
 | `youcom-search` | working | Protocol `search`. You.com Search. |
-| `yuanbao-web` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `yuanbao-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `zai` | working | Protocol `openai_chat`. Z.AI. |
-| `zai-web` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
-| `zcode` | off | The local ZCode app-server uses the existing builtin:zai-coding-plan login.; ZCode runs locally through its native app-server. |
-| `zed` | off | Zed stores LLM provider credentials (OpenAI, Anthropic, Google, Mistral, xAI) in the OS keychain. Use the Import button below to discover and import them automatically. |
-| `zed-hosted` | off | Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. Driving a signed-in website from a third-party router may violate that site's terms. |
+| `zai-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
+| `zcode` | working | Protocol `executor`. Local ZCode app-server (ZCODE_BIN overrides). Fixture-tested; no live-account verification yet. |
+| `zed` | import-only | Credential import only (no chat models). POST /api/providers/zed/discover then /import saves keychain keys on their own providers. In Docker the host keychain is unreachable. |
+| `zed-hosted` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `zenmux` | working | Protocol `openai_chat`. ZenMux. |
 | `zenmux-free` | working | Protocol `anthropic_messages`. ZenMux Free (Web). |
 | `zerolimitai` | working | Protocol `openai_chat`. ZeroLimitAI. |

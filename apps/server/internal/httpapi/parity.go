@@ -19,7 +19,6 @@ import (
 	"strings"
 	"time"
 
-	"airoute/server/internal/assist"
 	"airoute/server/internal/store"
 )
 
@@ -55,6 +54,9 @@ func (s *Server) parityRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/guards", s.getGuards)
 	mux.HandleFunc("PUT /api/guards", s.saveGuards)
 	mux.HandleFunc("POST /api/compression/preview", s.compressionPreview)
+	mux.HandleFunc("GET /api/compression/status", s.compressionStatus)
+	mux.HandleFunc("POST /api/compression/models/{mode}/download", s.compressionDownload)
+	mux.HandleFunc("GET /api/compression/models/{mode}/download", s.compressionDownload)
 	mux.HandleFunc("POST /api/translate", s.translate)
 	mux.HandleFunc("GET /api/audit", s.audit)
 	mux.HandleFunc("GET /api/activity/export", s.exportActivity)
@@ -454,23 +456,6 @@ func (s *Server) applyUpstreamProxy(raw string) error {
 	}
 	transport.Proxy = http.ProxyURL(parsed)
 	return nil
-}
-
-func (s *Server) compressionPreview(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Mode string `json:"mode"`
-		Text string `json:"text"`
-	}
-	if err := readJSON(r, &body); err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid JSON body")
-		return
-	}
-	if !assist.KnownMode(body.Mode) {
-		writeAPIError(w, http.StatusBadRequest, "that compressor is not bundled. Use light, caveman, dedup, headroom, rtk, terse, or ultra.")
-		return
-	}
-	out := assist.Rewrite(body.Text, body.Mode)
-	writeJSON(w, http.StatusOK, map[string]any{"text": out, "before": len(body.Text), "after": len(out)})
 }
 
 func (s *Server) translate(w http.ResponseWriter, r *http.Request) {

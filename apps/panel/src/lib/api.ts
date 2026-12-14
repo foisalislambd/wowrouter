@@ -229,10 +229,41 @@ export function pollDeviceLogin(slug: string) {
   })
 }
 
-export function testProvider(slug: string, body: { apiKey?: string; baseUrl?: string; accountId?: string }) {
+export function testProvider(slug: string, body: { apiKey?: string; baseUrl?: string; accountId?: string; prompt?: string; model?: string }) {
   return request<{ ok: boolean; upstreamModels?: number; status?: number; reply?: string }>(`/api/providers/${slug}/test`, {
     method: "POST",
     body: JSON.stringify(body),
+  })
+}
+
+export type LocalProviderStatus = {
+  installed: boolean
+  path?: string
+  version?: string
+  loggedIn?: boolean
+  detail?: string
+}
+
+/** Local CLI/app providers: server reports whether the binary exists and is signed in. */
+export function localProviderStatus(slug: string) {
+  return request<LocalProviderStatus>(`/api/providers/${slug}/local-status`)
+}
+
+export type ZedCandidate = { provider: string; service: string; account: string; fingerprint: string }
+
+/** Zed step 1: list keychain credentials (fingerprints only, no raw tokens). */
+export function discoverProviderCredentials(slug: string) {
+  return request<{ success: boolean; zedInstalled: boolean; count: number; candidates: ZedCandidate[]; error?: string }>(
+    `/api/providers/${slug}/discover`,
+    { method: "POST", body: JSON.stringify({}) },
+  )
+}
+
+/** Zed step 2: import only the confirmed candidates. */
+export function importProviderCredentials(slug: string, confirmedAccounts: ZedCandidate[]) {
+  return request<{ success: boolean; count: number; providers: string[]; error?: string }>(`/api/providers/${slug}/import`, {
+    method: "POST",
+    body: JSON.stringify({ confirmedAccounts }),
   })
 }
 
@@ -379,6 +410,27 @@ export type OIDCSettings = {
   hasSecret: boolean
 }
 
+/** Safety-gated features. Every toggle is off by default on the server. */
+export type SafetySettings = {
+  mitm: { enabled: boolean; bind: string; port: number }
+  capture: { enabled: boolean }
+  serviceProxy: { enabled: boolean; allowlist: string[] }
+  plugins: { enabled: boolean; folder: string }
+  shell: { enabled: boolean; allowlist: string[] }
+  localCli: { enabled: boolean; allowlist: string[] }
+  radar: { enabled: boolean; share: boolean }
+}
+
+export const defaultSafety: SafetySettings = {
+  mitm: { enabled: false, bind: "127.0.0.1", port: 8899 },
+  capture: { enabled: false },
+  serviceProxy: { enabled: false, allowlist: [] },
+  plugins: { enabled: false, folder: "" },
+  shell: { enabled: false, allowlist: [] },
+  localCli: { enabled: false, allowlist: [] },
+  radar: { enabled: false, share: false },
+}
+
 export function getSettings() {
   return request<{
     dataDir: string
@@ -388,6 +440,183 @@ export function getSettings() {
     oidc: OIDCSettings
     redirectUrl: string
   }>("/api/settings")
+}
+
+/** Server safety settings are flat; the panel edits a nested shape. */
+type ServerSafety = {
+  mitmEnabled: boolean
+  mitmBind: string
+  mitmPort: number
+  relayEnabled: boolean
+  relayAllowHosts: string[] | null
+  pluginsEnabled: boolean
+  pluginDir: string
+  enabledPlugins: string[] | null
+  shellEnabled: boolean
+  shellAllowBinaries: string[] | null
+  localCliEnabled: boolean
+  localCliAllowBinaries: string[] | null
+  radarEnabled: boolean
+  radarShareEnabled: boolean
+  radarShareUrl: string
+}
+
+function safetyFromServer(s: ServerSafety): SafetySettings {
+  return {
+    mitm: { enabled: s.mitmEnabled, bind: s.mitmBind || "127.0.0.1", port: s.mitmPort || 8899 },
+    // Capture rides with the MITM proxy on the server (captures land in Activity).
+    capture: { enabled: s.mitmEnabled },
+    serviceProxy: { enabled: s.relayEnabled, allowlist: s.relayAllowHosts ?? [] },
+    plugins: { enabled: s.pluginsEnabled, folder: s.pluginDir || "" },
+    shell: { enabled: s.shellEnabled, allowlist: s.shellAllowBinaries ?? [] },
+    localCli: { enabled: s.localCliEnabled, allowlist: s.localCliAllowBinaries ?? [] },
+    radar: { enabled: s.radarEnabled, share: s.radarShareEnabled },
+  }
+}
+
+let lastServerSafety: ServerSafety | null = null
+
+export async function getSafety(): Promise<{ safety: SafetySettings; warnings?: Record<string, string> }> {
+  const result = await request<{ settings: ServerSafety; warnings: Record<string, string> }>("/api/safety/settings")
+  lastServerSafety = result.settings
+  return { safety: safetyFromServer(result.settings), warnings: result.warnings }
+}
+
+export async function saveSafety(safety: SafetySettings) {
+  const body: ServerSafety = {
+    mitmEnabled: safety.mitm.enabled,
+    mitmBind: safety.mitm.bind,
+    mitmPort: safety.mitm.port,
+    relayEnabled: safety.serviceProxy.enabled,
+    relayAllowHosts: safety.serviceProxy.allowlist,
+    pluginsEnabled: safety.plugins.enabled,
+    pluginDir: safety.plugins.folder,
+    enabledPlugins: lastServerSafety?.enabledPlugins ?? [],
+    shellEnabled: safety.shell.enabled,
+    shellAllowBinaries: safety.shell.allowlist,
+    localCliEnabled: safety.localCli.enabled,
+    localCliAllowBinaries: safety.localCli.allowlist,
+    radarEnabled: safety.radar.enabled,
+    radarShareEnabled: safety.radar.share,
+    radarShareUrl: lastServerSafety?.radarShareUrl ?? "",
+  }
+  const result = await request<{ settings: ServerSafety }>("/api/safety/settings", {
+    method: "PUT",
+    body: JSON.stringify(body),
+  })
+  lastServerSafety = result.settings
+  return { safety: safetyFromServer(result.settings) }
+}
+
+/** MITM CA certificate + per-OS install/uninstall instructions. */
+export function getMitmCA() {
+  return request<{ pem: string; fingerprint: string; path: string; instructions: Record<string, string> }>("/api/safety/mitm/ca")
+}
+
+export type PluginInfo = {
+  id: string
+  name: string
+  version?: string
+  description?: string
+  permissions: string[]
+  enabled: boolean
+}
+
+export async function listPlugins(): Promise<{ plugins: PluginInfo[] }> {
+  const result = await request<{
+    enabled: boolean
+    dir: string
+    plugins: {
+      manifest: { name: string; version?: string; description?: string; permissions?: string[] }
+      dir: string
+      enabled: boolean
+      error?: string
+    }[]
+  }>("/api/safety/plugins")
+  return {
+    plugins: (result.plugins ?? []).map((plugin) => ({
+      id: plugin.manifest.name,
+      name: plugin.manifest.name,
+      version: plugin.manifest.version,
+      description: plugin.error || plugin.manifest.description,
+      permissions: plugin.manifest.permissions ?? [],
+      enabled: plugin.enabled,
+    })),
+  }
+}
+
+export async function setPluginEnabled(id: string, enabled: boolean) {
+  const result = await request<{ name: string; enabled: boolean }>(`/api/safety/plugins/${encodeURIComponent(id)}/enabled`, {
+    method: "PUT",
+    body: JSON.stringify({ enabled }),
+  })
+  return { id: result.name, enabled: result.enabled }
+}
+
+export type EmbeddedService = {
+  id: string
+  name: string
+  url: string
+  host?: string
+  allowed: boolean
+  enabled?: boolean
+  /** Same-origin reverse-proxy path, when the service proxy is on. */
+  proxyPath?: string
+}
+
+export async function listEmbeddedServices(): Promise<{ services: EmbeddedService[] }> {
+  const result = await request<{ enabled: boolean; allowHosts: string[] | null; relayUrlTemplate: string }>("/api/safety/services")
+  return {
+    services: (result.allowHosts ?? []).map((host) => ({
+      id: host,
+      name: host,
+      url: `https://${host}`,
+      host,
+      allowed: true,
+      enabled: result.enabled,
+      proxyPath: result.enabled ? `/api/safety/relay?url=${encodeURIComponent(`https://${host}/`)}` : undefined,
+    })),
+  }
+}
+
+export type CompressionModeStatus = {
+  id: string
+  ready: boolean
+  downloading?: boolean
+  /** 0–100 while weights download. */
+  progress?: number
+  detail?: string
+  sidecarUrl?: string
+}
+
+export async function compressionStatus(): Promise<{ modes: CompressionModeStatus[] }> {
+  const result = await request<{
+    mode: string
+    modes: {
+      mode: string
+      ready: boolean
+      backend: string
+      detail: string
+      howTo?: string
+      download?: { state: string; percent: number }
+    }[]
+  }>("/api/compression/status")
+  return {
+    modes: (result.modes ?? []).map((item) => ({
+      id: item.mode,
+      ready: item.ready,
+      downloading: item.download?.state === "downloading",
+      progress: item.download?.percent,
+      detail: [item.detail, item.howTo].filter(Boolean).join(" "),
+    })),
+  }
+}
+
+export function downloadCompressionModel(mode: string) {
+  return request<{ mode: string; state: string; percent: number }>(`/api/compression/models/${encodeURIComponent(mode)}/download`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  })
 }
 
 export function saveFeatures(body: Features) {
@@ -443,6 +672,15 @@ export function saveDesktop(startWithWindows: boolean) {
   return request<void>("/api/desktop", { method: "PUT", body: JSON.stringify({ startWithWindows }) })
 }
 
+/** Extra config for multi-model strategies (fusion / pipeline / jev). */
+export type StrategyConfig = {
+  synthesizerModel?: string
+  judgeModel?: string
+  stepTemplates?: string[]
+  timeoutMs?: number
+  maxParallel?: number
+}
+
 export type FallbackChain = {
   id: string
   name: string
@@ -450,6 +688,7 @@ export type FallbackChain = {
   strategy: string
   models: string[]
   weights: number[]
+  config?: StrategyConfig
   createdAt: string
 }
 
@@ -457,10 +696,10 @@ export function listFallbacks() {
   return request<{ fallbacks: FallbackChain[] }>("/api/fallbacks")
 }
 
-export function saveFallback(name: string, models: string[], strategy: string, weights: number[]) {
+export function saveFallback(name: string, models: string[], strategy: string, weights: number[], config?: StrategyConfig) {
   return request<FallbackChain>("/api/fallbacks", {
     method: "POST",
-    body: JSON.stringify({ name, models, strategy, weights }),
+    body: JSON.stringify({ name, models, strategy, weights, ...(config ? { config } : {}) }),
   })
 }
 

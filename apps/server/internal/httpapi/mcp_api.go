@@ -63,7 +63,7 @@ func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, keyID string, i
 		}
 		writeJSON(w, http.StatusOK, mcpResult(id, mcpText(strings.Join(names, "\n"))))
 	case "list_providers", "provider_status", "search_models", "usage_today", "list_combos", "quota", "health", "compression_preview", "list_skills", "estimate_cost", "list_endpoints", "routing_strategies":
-		s.mcpLocal(w, id, call.Name, call.Arguments)
+		s.mcpLocal(w, r, id, call.Name, call.Arguments)
 	case "complete_chat":
 		model, _ := call.Arguments["model"].(string)
 		if model == "" {
@@ -84,11 +84,14 @@ func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, keyID string, i
 		s.proxyChat(rec, req, "mcp", keyID)
 		writeJSON(w, http.StatusOK, mcpResult(id, mcpText(rec.buf.String())))
 	default:
+		if s.mcpToolCall(w, r, id, call.Name, call.Arguments) {
+			return
+		}
 		writeJSON(w, http.StatusOK, mcpError(id, -32602, "unknown tool"))
 	}
 }
 
-func (s *Server) mcpLocal(w http.ResponseWriter, id any, name string, args map[string]any) {
+func (s *Server) mcpLocal(w http.ResponseWriter, r *http.Request, id any, name string, args map[string]any) {
 	text := ""
 	var err error
 	switch name {
@@ -150,7 +153,11 @@ func (s *Server) mcpLocal(w http.ResponseWriter, id any, name string, args map[s
 			mode = "headroom"
 		}
 		body, _ := args["text"].(string)
-		text = assist.Rewrite(body, mode)
+		out, status, e := s.compressor().RewriteE(r.Context(), body, mode, 0)
+		err = e
+		if e == nil {
+			text = out + "\n[backend: " + status.Backend + "] " + status.Detail
+		}
 	case "list_skills":
 		items, e := s.Store.ListSkills()
 		err = e
@@ -173,6 +180,7 @@ func (s *Server) mcpLocal(w http.ResponseWriter, id any, name string, args map[s
 			routeplan.StrategyQuotaShare, routeplan.StrategyP2C, routeplan.StrategyRandom,
 			routeplan.StrategyStrictRandom, routeplan.StrategyContext, routeplan.StrategyContextRelay,
 			routeplan.StrategyCache, routeplan.StrategyLKGP, routeplan.StrategyLatency,
+			routeplan.StrategyFusion, routeplan.StrategyPipeline, routeplan.StrategyJev, routeplan.StrategyJudge,
 		}, "\n")
 	}
 	if err != nil {
@@ -291,7 +299,7 @@ func (s *Server) a2aSkill(method, text string) string {
 }
 
 func mcpTools() []map[string]any {
-	return []map[string]any{
+	tools := []map[string]any{
 		{"name": "list_models", "description": "List model ids that are turned on.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
 		{"name": "list_providers", "description": "List catalog providers and whether each one is enabled.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
 		{"name": "provider_status", "description": "Show one provider's base URL, protocol, and enabled flag.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"slug": map[string]string{"type": "string"}}}},
@@ -313,6 +321,7 @@ func mcpTools() []map[string]any {
 			},
 		}},
 	}
+	return append(tools, extraMCPTools()...)
 }
 
 func mcpResult(id, result any) map[string]any {

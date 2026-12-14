@@ -8,7 +8,7 @@ import (
 
 // OAuthSpec is a public authorization-code or device-code login.
 // Public PKCE client ids that OmniRoute ships are filled from oauthpub.
-// An environment variable replaces that default. Kilo Code has no public client id.
+// An environment variable replaces that default. Kilo Code's device flow needs no client id.
 type OAuthSpec struct {
 	Flow            string
 	DeviceURL       string
@@ -102,7 +102,10 @@ var oauthSpecs = map[string]OAuthSpec{
 		TokenURL:  "https://auth.kimi.com/api/oauth/token",
 	},
 	"kilocode": {
-		Flow: "device", ClientIDEnv: "KILOCODE_OAUTH_CLIENT_ID",
+		// Kilo's device sign-in needs no OAuth client id (OmniRoute ships
+		// none either). KILOCODE_OAUTH_CLIENT_ID is not required; pasting
+		// a Kilo API key from app.kilo.ai also works.
+		Flow:      "device",
 		DeviceURL: "https://api.kilo.ai/api/device-auth/codes",
 		TokenURL:  "https://api.kilo.ai/api/device-auth/codes",
 	},

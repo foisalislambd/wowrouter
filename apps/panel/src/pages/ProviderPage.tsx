@@ -14,6 +14,9 @@ import {
   pollDeviceLogin,
   setModelActive,
   finishBrowserLogin,
+  discoverProviderCredentials,
+  importProviderCredentials,
+  localProviderStatus,
   startBrowserLogin,
   startDeviceLogin,
   testProvider,
@@ -22,8 +25,10 @@ import {
   updateProvider,
   type Model,
   type Provider,
+  type LocalProviderStatus,
   type ProviderAccount,
 } from "@/lib/api";
+import { connectKindLabel, friendlyProviderError, providerGuide } from "@/lib/provider-guides";
 import { providersListPath, readModelSearch, writeModelSearch } from "@/lib/provider-list-view";
 import { ArrowLeft, ExternalLink, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -59,6 +64,9 @@ export default function ProviderPage() {
   const [device, setDevice] = useState<{ userCode: string; verificationUri: string } | null>(null);
   const [pasteLogin, setPasteLogin] = useState(false);
   const [callbackURL, setCallbackURL] = useState("");
+  const [testPrompt, setTestPrompt] = useState("Say hello in one short sentence.");
+  const [localStatus, setLocalStatus] = useState<LocalProviderStatus | null>(null);
+  const [localChecked, setLocalChecked] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const generation = useRef(0);
 
@@ -81,6 +89,18 @@ export default function ProviderPage() {
       cancel = true;
     };
   }, [slug]);
+
+  const guide = providerGuide(provider);
+
+  useEffect(() => {
+    if (!provider || providerGuide(provider)?.kind !== "local") return;
+    let cancel = false;
+    localProviderStatus(slug)
+      .then((status) => { if (!cancel) setLocalStatus(status); })
+      .catch(() => { if (!cancel) setLocalStatus(null); })
+      .finally(() => { if (!cancel) setLocalChecked(true); });
+    return () => { cancel = true; };
+  }, [provider, slug]);
 
   useEffect(() => {
     let cancel = false;
@@ -217,7 +237,7 @@ export default function ProviderPage() {
       return;
     }
     try {
-      const result = await testProvider(slug, { baseUrl, accountId: accounts.find((account) => account.enabled)?.id });
+      const result = await testProvider(slug, { baseUrl, accountId: accounts.find((account) => account.enabled)?.id, prompt: testPrompt.trim() || undefined });
       const message = result.reply
         ? `Key works. ${result.upstreamModels ?? 0} catalog models. Reply: ${result.reply}`
         : typeof result.upstreamModels === "number"
@@ -226,7 +246,33 @@ export default function ProviderPage() {
       setNotice(message);
       toast(message);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Connection failed");
+      setError(friendlyProviderError(err instanceof Error ? err.message : "Connection failed", provider));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function importCredentials() {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const found = await discoverProviderCredentials(slug);
+      if (!found.candidates?.length) {
+        setNotice(found.error || "No Zed keychain credentials found on this computer.");
+        return;
+      }
+      const names = found.candidates.map((candidate) => `${candidate.provider} (${candidate.account || candidate.service})`).join(", ");
+      if (!window.confirm(`Import ${found.candidates.length} credential(s) from the Zed keychain?\n${names}`)) {
+        setNotice("Import cancelled. Nothing was saved.");
+        return;
+      }
+      const result = await importProviderCredentials(slug, found.candidates);
+      setProvider(await getProvider(slug));
+      setAccounts((await listAccounts(slug)).accounts);
+      setNotice(result.error || `Imported ${result.count} credential(s) onto: ${(result.providers ?? []).join(", ")}.`);
+    } catch (err) {
+      setError(friendlyProviderError(err instanceof Error ? err.message : "Import failed", provider));
     } finally {
       setBusy(false);
     }
@@ -368,10 +414,10 @@ export default function ProviderPage() {
     setError("");
     setNotice("");
     try {
-      const result = await testProvider(slug, { baseUrl, accountId: account.id });
-      setNotice(`${account.name} works. OpenAI listed ${result.upstreamModels} models.`);
+      const result = await testProvider(slug, { baseUrl, accountId: account.id, prompt: testPrompt.trim() || undefined });
+      setNotice(result.reply ? `${account.name} works. Reply: ${result.reply}` : `${account.name} works. The provider listed ${result.upstreamModels ?? 0} models.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Connection failed");
+      setError(friendlyProviderError(err instanceof Error ? err.message : "Connection failed", provider));
     } finally {
       setBusy(false);
     }
@@ -427,8 +473,11 @@ export default function ProviderPage() {
           Stored calls: {health.requests} · errors {health.errors} · average latency {health.requests ? `${health.avgLatencyMs} ms` : "—"}
         </p>
       )}
-      {provider && unofficial(provider) && (
-        <p className="mb-4 text-xs font-medium tracking-wide text-amber-700 uppercase dark:text-amber-300">Unofficial / experimental</p>
+      {provider && (
+        <p className="mb-4 flex flex-wrap gap-2 text-xs font-medium tracking-wide uppercase">
+          <span className="rounded-full bg-gray-100 px-2 py-0.5 text-gray-600 dark:bg-white/10 dark:text-gray-300">{connectKindLabel(provider)}</span>
+          {unofficial(provider) && <span className="py-0.5 text-amber-700 dark:text-amber-300">Unofficial / experimental</span>}
+        </p>
       )}
       {error && <p className="mb-4 text-sm text-error-500">{error}</p>}
       {notice && <p className="mb-4 text-sm text-success-600">{notice}</p>}
@@ -484,6 +533,15 @@ export default function ProviderPage() {
           )}
         </div>
         <label className="mt-4 block text-sm">
+          <span className="font-medium text-gray-700 dark:text-gray-200">Test prompt</span>
+          <input
+            value={testPrompt}
+            onChange={(event) => setTestPrompt(event.target.value)}
+            className="mt-1.5 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
+          />
+          <span className="mt-1 block text-xs text-gray-500">Test connection sends this short prompt and shows the reply.</span>
+        </label>
+        <label className="mt-4 block text-sm">
           <span className="font-medium text-gray-700 dark:text-gray-200">Custom headers</span>
           <textarea
             value={headerText}
@@ -496,6 +554,47 @@ export default function ProviderPage() {
         </label>
       </section>
 
+      {guide && (
+        <section className="panel-card panel-card-body mt-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold text-gray-900 dark:text-white">{guide.title}</h2>
+            {guide.siteUrl && (
+              <a href={guide.siteUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm font-medium text-brand-600 hover:underline">
+                Open site <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
+          </div>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-gray-600 dark:text-gray-300">
+            {guide.steps.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+          {guide.kind === "local" && (
+            <div className="mt-3 space-y-2 text-sm">
+              <p className={localStatus?.installed ? "text-success-600" : "text-gray-600 dark:text-gray-300"}>
+                {!localChecked
+                  ? "Checking for the local binary…"
+                  : localStatus?.installed
+                    ? `Found${guide.binary ? ` ${guide.binary}` : ""}${localStatus.path ? ` at ${localStatus.path}` : ""}${localStatus.version ? ` (${localStatus.version})` : ""}${localStatus.loggedIn === false ? " — not signed in yet" : localStatus.loggedIn ? " — signed in" : ""}.`
+                    : localStatus
+                      ? `Not found on this computer${localStatus.detail ? `: ${localStatus.detail}` : ""}. Install it, sign in, then test again.`
+                      : "Could not check for the local binary (server has no local-status endpoint yet). Install and sign in, then use Test connection."}
+              </p>
+              {guide.installCommand && <p className="font-mono text-xs text-gray-700 dark:text-gray-200">Install: {guide.installCommand}</p>}
+              {guide.loginCommand && <p className="font-mono text-xs text-gray-700 dark:text-gray-200">Sign in: {guide.loginCommand}</p>}
+              {slug === "zed" && (
+                <button type="button" onClick={importCredentials} disabled={busy} className="rounded-lg bg-brand-500 px-3 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60">
+                  Import from Zed keychain
+                </button>
+              )}
+            </div>
+          )}
+          {(guide.kind === "cookie" || guide.kind === "token") && (
+            <p className="mt-2 text-xs text-gray-500">Paste it in Accounts below, then Test connection. Driving a signed-in website from this router may violate that site's terms.</p>
+          )}
+        </section>
+      )}
+
       {(provider?.protocol === "oauth_device" || provider?.oauthFlow === "device" || provider?.oauthFlow === "pkce") && (
         <section className="panel-card panel-card-body mt-6">
           <h2 className="text-sm font-semibold text-gray-900 dark:text-white">{provider?.slug === "github-copilot" || provider?.slug === "ghe-copilot" ? "Sign in with GitHub" : "Sign in"}</h2>
@@ -506,6 +605,11 @@ export default function ProviderPage() {
                 ? "This provider needs its own OAuth client id in the field. After you open sign-in, the provider redirects back to this computer."
                 : "Save the enterprise base URL first. Leave the client id empty to use GitHub's published Copilot client, or enter the OAuth app id you created for this enterprise."}
           </p>
+          {slug === "kilocode" && (
+            <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+              Kilo Code has no public OAuth client id. Sign-in here only works if the server has <span className="font-mono text-xs">KILOCODE_OAUTH_CLIENT_ID</span> set (or you enter your own below). The token-paste path in Accounts below always works — use that first.
+            </p>
+          )}
           <div className="mt-4 flex flex-wrap items-end gap-3">
             <label className="block min-w-64 flex-1 text-sm">
               <span className="font-medium text-gray-700 dark:text-gray-200">OAuth client id</span>
@@ -550,7 +654,7 @@ export default function ProviderPage() {
         </section>
       )}
 
-      {provider?.protocol === "session_token" && (
+      {provider?.protocol === "session_token" && !guide && (
         <section className="panel-card panel-card-body mt-6">
           <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Paste an access token</h2>
           <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-gray-600 dark:text-gray-300">
@@ -562,7 +666,7 @@ export default function ProviderPage() {
         </section>
       )}
 
-      {provider?.protocol === "executor" && (
+      {provider?.protocol === "executor" && !guide && (
         <section className="panel-card panel-card-body mt-6">
           <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Connect this provider</h2>
           <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-gray-600 dark:text-gray-300">
@@ -576,11 +680,11 @@ export default function ProviderPage() {
         </section>
       )}
 
-      {provider?.protocol === "unsupported" && provider.category === "Web Cookie" && (
+      {provider?.protocol === "unsupported" && !guide && (
         <section className="panel-card panel-card-body mt-6">
           <h2 className="text-sm font-semibold text-gray-900 dark:text-white">No stable session API</h2>
           <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
-            {provider.summary || "This site expects a browser session, a captcha, or a private websocket. Driving a signed-in website from this router may violate that site's terms. Chat stays off because an OpenAI-shaped request to that host does not work."}
+            {provider.summary || "This site expects a browser session, a captcha, or a private websocket. Driving a signed-in website from this router may violate that site's terms."}
           </p>
         </section>
       )}
@@ -642,6 +746,9 @@ export default function ProviderPage() {
             ))
           )}
         </div>
+        {guide?.kind === "local" && guide.credentialLabel === "—" ? (
+          <p className="mt-4 text-sm text-gray-500">No credential to paste — this provider uses the local app or CLI above.</p>
+        ) : (
         <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_1.4fr_auto] lg:items-end">
           <label className="block text-sm">
             <span className="font-medium text-gray-700 dark:text-gray-200">Name</span>
@@ -667,6 +774,7 @@ export default function ProviderPage() {
             Add account
           </button>
         </div>
+        )}
       </section>
 
       <section className="mt-6">
@@ -850,6 +958,8 @@ function executorSteps(slug: string) {
 }
 
 function credentialLabel(provider: Provider | null) {
+  const guide = providerGuide(provider);
+  if (guide && guide.credentialLabel !== "—") return guide.credentialLabel;
   if (provider?.protocol === "session_token") return "Access token";
   if (provider?.protocol === "executor" && provider.category === "Web Cookie") return "Session cookie";
   if (provider?.protocol === "executor") return "Access token";
@@ -860,6 +970,8 @@ function credentialLabel(provider: Provider | null) {
 }
 
 function credentialPlaceholder(provider: Provider | null) {
+  const guide = providerGuide(provider);
+  if (guide?.placeholder) return guide.placeholder;
   if (provider?.protocol === "session_token") return "Paste the bearer token";
   if (provider?.slug === "sap-ai-core") return '{"clientid":"…","clientsecret":"…","url":"…"}';
   if (provider?.slug === "bedrock") return "accessKeyId:secretAccessKey";

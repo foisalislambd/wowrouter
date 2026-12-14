@@ -95,6 +95,27 @@ wowrouter --data /path/to/data
 
 `--data` chooses the folder for the database. When you omit it, WowRouter uses its default folder, described below.
 
+Management commands mirror the panel and MCP tools, and every command accepts `--json`: `providers`, `keys`, `combos`, `strategies`, `activity`, `webhooks`, `cache`, `quota`, `settings`, `compression`, `health`, `models`, `chat`, and `embeddings`. Run `wowrouter --help` for subcommands. When the panel password is on, pass `--password` or set `WOWROUTER_PANEL_PASSWORD`.
+
+Compression modes are off by default (Settings). `light`, `caveman`, `dedup`, `rtk`, `terse`, and `ultra` run locally. `headroom` calls a Headroom sidecar (`POST /v1/compress`, default `http://127.0.0.1:8788`, override with `WOWROUTER_HEADROOM_URL`) and falls back to local tabular compaction when no sidecar answers. `llmlingua` calls an optional sidecar (`WOWROUTER_LLMLINGUA_URL`); without one it uses a local token-pruning heuristic, and its TinyBERT weights can be downloaded on demand into the data folder (`wowrouter compression download`) for a sidecar to load — weights are never bundled. `omniglyph` renders context as an image for vision models and needs its sidecar (`WOWROUTER_OMNIGLYPH_URL`); without one it reports a setup error instead of silently doing nothing. `wowrouter compression status` shows which backend each mode will really use.
+
+## Web-login, local, and media providers
+
+The catalog includes OmniRoute's web-login providers (cookie/token paste with guided steps and Test connection on each provider page), local CLI providers (Auggie, Codex app-server, Devin CLI, ZCode, Zed keychain import), and media providers (RenderHour image/video, Adobe Firefly image). Driving a signed-in website from a third-party router may violate that site's terms. These executors are fixture-tested against OmniRoute's request shapes; verify each with Test connection on a real account before relying on it.
+
+Some sites need a real browser session. That transport is **off by default** and never downloads a browser: set `WOWROUTER_BROWSER_TRANSPORT=1` and point `WOWROUTER_CHROMIUM_PATH` (or `WOWROUTER_BROWSER_PATH`) at a Chromium/Chrome binary, or set `WOWROUTER_CDP_URL` to a running Chrome DevTools endpoint. `WOWROUTER_BROWSER_NO_SANDBOX=1` and `WOWROUTER_BROWSER_HEADLESS=0` adjust launch flags. The default Docker image stays small; `Dockerfile.browser` layers Chromium on top:
+
+```bash
+docker build -t wowrouter .
+docker build -f Dockerfile.browser --build-arg BASE_IMAGE=wowrouter -t wowrouter:browser .
+```
+
+Other provider environment variables: `BLACKBOX_WEB_VALIDATED_TOKEN`, `COMMAND_CODE_VERSION`, `TWINMIND_FIREBASE_API_KEY`, `AUGGIE_BIN`, `CODEX_BIN`, `CLI_DEVIN_BIN`, `CLI_DEVIN_AGENTIC_BIN`, `DEVIN_AGENTIC_HOME`, `ZCODE_BIN`, and `QWENWORK_ENTERPRISE_HOST`. Kilo Code device sign-in needs no OAuth client id; pasting a Kilo API key from app.kilo.ai also works.
+
+Multi-model combos: **fusion** (parallel models + synthesizer), **pipeline** (chained steps with prompt templates), and **jev** (parallel candidates + judge) are configured in Routing, the CLI, or MCP.
+
+Safety-gated features (MITM capture, allow-list relay/embedded services, local-folder plugins, allow-listed shell launch, local radar/leaderboard) are **off by default** in Settings, localhost-bound unless you change the bind address, and protected by the panel password when that is on.
+
 ## Desktop app
 
 On Windows the default launch starts a background agent and a window.

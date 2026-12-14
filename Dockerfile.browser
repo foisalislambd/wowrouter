@@ -1,0 +1,27 @@
+# Browser-enabled WowRouter image: the base image plus Chromium for the
+# optional browser transport (chatgpt-web and other sites that need a
+# real browser session). The base Dockerfile stays small and ships no
+# browser; build this variant only if you use those providers:
+#
+#   docker build -t wowrouter .
+#   docker build -f Dockerfile.browser --build-arg BASE_IMAGE=wowrouter -t wowrouter:browser .
+#
+# or layer it on the published image:
+#
+#   docker build -f Dockerfile.browser -t wowrouter:browser .
+ARG BASE_IMAGE=foisalislambd/wowrouter:latest
+FROM ${BASE_IMAGE}
+
+USER root
+RUN apk add --no-cache chromium font-noto font-noto-cjk \
+  && mkdir -p /tmp/wowrouter-browser \
+  && chown wowrouter:wowrouter /tmp/wowrouter-browser
+
+# Enable the optional browser transport (off by default everywhere else)
+# and point it at the Chromium installed above. --no-sandbox is needed
+# because the container has no user-namespace sandbox; the browser only
+# ever loads provider sites with the operator's own pasted cookies.
+ENV WOWROUTER_BROWSER_TRANSPORT=1
+ENV WOWROUTER_CHROMIUM_PATH=/usr/bin/chromium-browser
+ENV WOWROUTER_BROWSER_NO_SANDBOX=1
+ENV TMPDIR=/tmp/wowrouter-browser

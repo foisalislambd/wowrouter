@@ -85,7 +85,17 @@ func specialWire(slug string) (Wire, bool) {
 			},
 		}, true
 	case "cursor", "cursor-api", "kiro", "amazon-q", "antigravity", "agy",
-		"grok-web", "deepseek-web", "claude-web", "t3-web":
+		"grok-web", "deepseek-web", "claude-web", "t3-web",
+		"adapta-web", "blackbox-web", "chatgpt-web", "chatgpt-web-codex",
+		"chatplayground", "command-code", "conol-web", "copilot-m365-web",
+		"devin-desktop", "doubao-web", "gemini-web", "huggingchat",
+		"hyperagent", "inner-ai", "kimi-web", "lmarena", "maxai",
+		"muse-spark-web", "notion-web", "notrack-web", "perplexity-web",
+		"poe-web", "promptql", "syntx", "tencent-aistudio-web", "tinycms-web",
+		"twinmind", "uc", "v0-vercel-web", "venice-web", "veoaifree-web",
+		"yuanbao-web", "zai-web", "zed-hosted", "cloudflare-playground",
+		"auggie", "codex-app-server", "devin-cli", "devin-cli-agentic",
+		"zcode", "qwenwork", "qwenwork-enterprise":
 		return Wire{Format: FormatExecutor}, true
 	default:
 		return Wire{}, false
@@ -117,40 +127,13 @@ func applyWire(providers []Provider) []Provider {
 	return providers
 }
 
-// unofficialWeb lists browser-session providers. Shipping them as
-// base+/chat/completions returns 404 or an HTML login page.
-const webTerms = "Unofficial web-login provider. WowRouter does not speak this site's private browser protocol, so chat is turned off instead of calling /chat/completions. " +
-	"Driving a signed-in website from a third-party router may violate that site's terms."
+// unofficialWeb lists browser-session providers with no executor yet.
+// The OmniRoute-parity executors emptied this list; it stays as the
+// mechanism for turning a future web-login row off honestly.
+// Web-login executors drive a signed-in website session; doing so from a
+// third-party router may violate that site's terms. Summaries say so.
 
-var unofficialWeb = map[string]string{
-	"adapta-web":           webTerms,
-	"blackbox-web":         webTerms,
-	"chatgpt-web":          "ChatGPT web chat is a Playwright browser session on chatgpt.com, not an HTTP API. WowRouter does not ship a browser, so this provider stays off. Driving the signed-in site can violate OpenAI's terms.",
-	"chatgpt-web-codex":    webTerms,
-	"conol-web":            webTerms,
-	"copilot-m365-web":     webTerms,
-	"doubao-web":           webTerms,
-	"gemini-web":           "Gemini web chat uses Google's private batchexecute page protocol. There is no stable JSON chat call, so this provider stays off.",
-	"huggingchat":          webTerms,
-	"hyperagent":           webTerms,
-	"inner-ai":             webTerms,
-	"kimi-web":             webTerms,
-	"lmarena":              webTerms,
-	"maxai":                webTerms,
-	"muse-spark-web":       webTerms,
-	"notion-web":           webTerms,
-	"perplexity-web":       "Perplexity's web session answers a normal HTTP client with a challenge. OmniRoute drives that page with a browser TLS session and a private payload. This provider stays off.",
-	"tencent-aistudio-web": webTerms,
-	"tinycms-web":          webTerms,
-	"uc":                   webTerms,
-	"veoaifree-web":        webTerms,
-	"yuanbao-web":          webTerms,
-	"zai-web":              webTerms,
-	"command-code":         webTerms,
-	"zed-hosted":           webTerms,
-	"devin-desktop":        webTerms,
-	"promptql":             webTerms,
-}
+var unofficialWeb = map[string]string{}
 
 // xAPIKey providers reject a lone Authorization bearer header.
 var xAPIKey = map[string]bool{

@@ -37,6 +37,9 @@ func noteRoute(r *http.Request, modelID string) string {
 
 func (s *Server) addRouteLog(r *http.Request, input store.LogInput) error {
 	if r != nil && input.RouteNote == "" {
+		input.RouteNote = subcallNote(r.Context())
+	}
+	if r != nil && input.RouteNote == "" {
 		input.RouteNote = noteRoute(r, input.ModelID)
 	}
 	err := s.Store.AddLog(input)

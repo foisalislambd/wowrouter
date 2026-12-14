@@ -124,8 +124,20 @@ func TestAddedStrategies(t *testing.T) {
 	if _, err := NormalizeStrategy(StrategyP2C); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NormalizeStrategy("fusion"); err == nil {
-		t.Fatal("fusion stays deferred")
+	for _, name := range []string{StrategyFusion, StrategyPipeline, StrategyJev, StrategyJudge} {
+		if got, err := NormalizeStrategy(name); err != nil || got != name {
+			t.Fatalf("NormalizeStrategy(%s) = %s err=%v", name, got, err)
+		}
+		if !IsMultiModel(name) {
+			t.Fatalf("%s is not multi-model", name)
+		}
+		order, err := Order(name, 3, nil, nil, nil, 0, 0)
+		if err != nil || !sameInts(order, []int{0, 1, 2}) {
+			t.Fatalf("%s order = %v err=%v", name, order, err)
+		}
+	}
+	if IsMultiModel(StrategyPriority) {
+		t.Fatal("priority is not multi-model")
 	}
 }
 

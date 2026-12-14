@@ -52,14 +52,14 @@ func (s *Server) proxySpecial(w http.ResponseWriter, r *http.Request, source, ke
 	resp, err := s.OpenAI.Send(r.Context(), method, call.URL, call.Body, call.Header)
 	if err != nil {
 		if retry {
-			_ = s.Store.AddLog(store.LogInput{
+			_ = s.addRouteLog(r, store.LogInput{
 				Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
 				StatusCode: http.StatusBadGateway, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: err.Error(), Request: string(request),
 			})
 			return false
 		}
 		if source == "playground" {
-			_ = s.Store.AddLog(store.LogInput{
+			_ = s.addRouteLog(r, store.LogInput{
 				Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
 				StatusCode: http.StatusBadGateway, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: err.Error(), Request: string(request),
 			})
@@ -74,7 +74,7 @@ func (s *Server) proxySpecial(w http.ResponseWriter, r *http.Request, source, ke
 	payload, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		if retry {
-			_ = s.Store.AddLog(store.LogInput{
+			_ = s.addRouteLog(r, store.LogInput{
 				Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
 				StatusCode: http.StatusBadGateway, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: err.Error(), Request: string(request),
 			})
@@ -85,7 +85,7 @@ func (s *Server) proxySpecial(w http.ResponseWriter, r *http.Request, source, ke
 	}
 	if resp.StatusCode >= 400 {
 		message := upstreamErrorMessage(payload)
-		_ = s.Store.AddLog(store.LogInput{
+		_ = s.addRouteLog(r, store.LogInput{
 			Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
 			StatusCode: resp.StatusCode, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: message, Request: string(request),
 		})
@@ -103,7 +103,7 @@ func (s *Server) proxySpecial(w http.ResponseWriter, r *http.Request, source, ke
 	}
 	text := textForProtocol(route.Protocol, payload)
 	s.noteAccount(route)
-	_ = s.Store.AddLog(store.LogInput{
+	_ = s.addRouteLog(r, store.LogInput{
 		Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
 		StatusCode: resp.StatusCode, LatencyMS: int(time.Since(started).Milliseconds()), Request: string(request),
 	})

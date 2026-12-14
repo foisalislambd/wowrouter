@@ -44,6 +44,13 @@ func (s *Store) ConfigurePanelAuth(enabled bool, password, current string) error
 		if hash == "" {
 			return nil
 		}
+		cfg, err := s.SafetySettings()
+		if err != nil {
+			return err
+		}
+		if safetyFeatureOn(cfg) {
+			return errString("turn off shell, plugins, MITM, relay, radar, and local CLI executors before removing the panel password")
+		}
 		if err := s.deleteSetting(panelPasswordKey); err != nil {
 			return err
 		}

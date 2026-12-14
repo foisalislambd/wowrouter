@@ -13,7 +13,7 @@ func TestChatURLDoesNotDoubleAFullPath(t *testing.T) {
 	}
 }
 
-func TestCodexUsesResponsesAndWebProvidersAreHidden(t *testing.T) {
+func TestCodexUsesResponsesAndWebProvidersUseExecutors(t *testing.T) {
 	codex := For("codex")
 	if codex.Format != FormatResponses || codex.Path != "/responses" || codex.AccountHeader != "chatgpt-account-id" {
 		t.Fatalf("%+v", codex)
@@ -22,8 +22,8 @@ func TestCodexUsesResponsesAndWebProvidersAreHidden(t *testing.T) {
 		t.Fatal("missing codex beta header")
 	}
 	web := For("chatgpt-web")
-	if !web.Unsupported {
-		t.Fatal("chatgpt-web should be unsupported")
+	if web.Unsupported || web.Format != FormatExecutor {
+		t.Fatal("chatgpt-web should use the web executor")
 	}
 	cursor := For("cursor-api")
 	if cursor.Format != FormatExecutor {
@@ -33,7 +33,7 @@ func TestCodexUsesResponsesAndWebProvidersAreHidden(t *testing.T) {
 	for _, provider := range All() {
 		by[provider.Slug] = provider
 	}
-	if by["chatgpt-web"].Protocol != ProtocolUnsupported {
+	if by["chatgpt-web"].Protocol != ProtocolExecutor {
 		t.Fatal(by["chatgpt-web"].Protocol)
 	}
 	if by["cursor-api"].Protocol != ProtocolExecutor || by["kiro"].Protocol != ProtocolExecutor || by["grok-web"].Protocol != ProtocolExecutor {

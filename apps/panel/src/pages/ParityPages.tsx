@@ -35,7 +35,11 @@ import {
   localBatches,
   localFiles,
   onboardingSteps,
+  compressionStatus,
+  downloadCompressionModel,
+  listEmbeddedServices,
   previewCompression,
+  type CompressionModeStatus,
   quotaSlots,
   runEval,
   saveGuards,
@@ -513,26 +517,125 @@ export function CachePage() {
   );
 }
 
+const compressionModes: { id: string; label: string; detail: string; needs?: "weights" | "sidecar" }[] = [
+  { id: "light", label: "Light", detail: "Squeeze spaces. Built in." },
+  { id: "caveman", label: "Caveman", detail: "Drop filler words. Built in." },
+  { id: "dedup", label: "Dedup", detail: "Drop repeated lines. Built in." },
+  { id: "headroom", label: "Headroom", detail: "Calls a Headroom sidecar (POST /v1/compress, default port 8788); local tabular compaction is the fallback when none answers.", needs: "sidecar" },
+  { id: "rtk", label: "RTK", detail: "Drop shell prompt lines. Built in." },
+  { id: "terse", label: "Terse", detail: "Built in." },
+  { id: "ultra", label: "Ultra", detail: "Built in." },
+  { id: "llmlingua", label: "LLMLingua", detail: "Model-based token pruning. Weights download on demand — never bundled — or point it at a sidecar.", needs: "weights" },
+  { id: "omniglyph", label: "OmniGlyph", detail: "Context-as-image compression for vision models. Needs a sidecar; without one it stays off with setup instructions.", needs: "sidecar" },
+];
+
 export function CompressionPage() {
   const [mode, setMode] = useState("caveman");
   const [text, setText] = useState("please just tell the answer\nplease just tell the answer");
   const [out, setOut] = useState("");
   const [error, setError] = useState("");
+  const [status, setStatus] = useState<Record<string, CompressionModeStatus>>({});
+  const [statusError, setStatusError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [pollTick, setPollTick] = useState(0);
+
+  useEffect(() => {
+    let cancel = false;
+    let timer: number | undefined;
+    async function poll() {
+      try {
+        const result = await compressionStatus();
+        if (cancel) return;
+        const byId = Object.fromEntries(result.modes.map((item) => [item.id, item]));
+        setStatus(byId);
+        setStatusError("");
+        if (result.modes.some((item) => item.downloading)) timer = window.setTimeout(poll, 1500);
+      } catch (err) {
+        if (!cancel) setStatusError(err instanceof Error ? err.message : "status unavailable");
+      }
+    }
+    void poll();
+    return () => { cancel = true; if (timer) window.clearTimeout(timer); };
+  }, [pollTick]);
+
+  async function onDownload(id: string) {
+    setError("");
+    setNotice("");
+    try {
+      await downloadCompressionModel(id);
+      setStatus((current) => ({ ...current, [id]: { ...current[id], id, ready: false, downloading: true, progress: current[id]?.progress ?? 0 } }));
+      setNotice(`Downloading ${id} weights… progress shows below. Weights are stored on this computer, not bundled in the app.`);
+      setPollTick((value) => value + 1); // restart status polling for progress
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start download");
+    }
+  }
+
+
   async function onPreview(event: FormEvent) {
     event.preventDefault();
     setError("");
     try {
       const result = await previewCompression(mode, text);
-      setOut(`${result.after} bytes from ${result.before}\n\n${result.text}`);
+      setOut(`${result.after} bytes from ${result.before}
+
+${result.text}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not preview");
     }
   }
+
   return (
     <Frame title="Compression" tabs={localTabs}>
+      <p className="mb-3 text-sm text-gray-600 dark:text-gray-300">
+        Pick the active mode in Settings → Prompt helpers. Model-based modes download weights on demand (with progress
+        below) or call an optional sidecar — weights are never bundled in the npm package or default Docker image.
+      </p>
+      {statusError && <p className="mb-3 text-sm text-gray-500">Readiness unavailable from the server yet ({statusError}); built-in modes still work.</p>}
+      {notice && <p className="mb-3 text-sm text-success-600">{notice}</p>}
+      <div className="mb-4 grid gap-2">
+        {compressionModes.map((item) => {
+          const state = status[item.id];
+          const ready = state ? state.ready : !item.needs;
+          return (
+            <section key={item.id} className="panel-card panel-card-body text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-medium text-gray-900 dark:text-white">
+                  {item.label}{" "}
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${ready ? "bg-success-50 text-success-600 dark:bg-success-500/10" : "bg-gray-100 text-gray-500 dark:bg-white/10"}`}>
+                    {state?.downloading ? `Downloading ${Math.round(state.progress ?? 0)}%` : ready ? "Ready" : item.needs === "sidecar" ? "Needs sidecar" : "Weights not downloaded"}
+                  </span>
+                </p>
+                {item.needs === "weights" && !ready && (
+                  <button type="button" onClick={() => onDownload(item.id)} disabled={state?.downloading} className={button}>
+                    {state?.downloading ? "Downloading…" : "Download weights"}
+                  </button>
+                )}
+              </div>
+              <p className="mt-1 text-gray-600 dark:text-gray-300">{item.detail}{state?.detail ? ` ${state.detail}` : ""}</p>
+              {state?.downloading && (
+                <div className="mt-2 h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-white/10" role="progressbar" aria-valuenow={Math.round(state.progress ?? 0)} aria-valuemin={0} aria-valuemax={100}>
+                  <div className="h-full bg-brand-500 transition-all" style={{ width: `${Math.min(100, Math.max(0, state.progress ?? 0))}%` }} />
+                </div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+      <section className="panel-card panel-card-body mb-4 space-y-2 text-sm">
+        <h2 className="font-semibold text-gray-900 dark:text-white">Sidecars</h2>
+        <p className="text-gray-600 dark:text-gray-300">
+          Sidecar URLs are environment variables on the server, so they survive restarts and stay out of the panel:
+          <code className="mx-1">WOWROUTER_HEADROOM_URL</code> (default http://127.0.0.1:8788),
+          <code className="mx-1">WOWROUTER_LLMLINGUA_URL</code>, and
+          <code className="mx-1">WOWROUTER_OMNIGLYPH_URL</code>. Each sidecar answers POST /v1/compress.
+          Downloaded LLMLingua weights still need a sidecar/ONNX runtime to execute.
+        </p>
+      </section>
       <form onSubmit={onPreview} className="panel-card panel-card-body space-y-3">
+        <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Preview</h2>
         <select value={mode} onChange={(event) => setMode(event.target.value)} className={field}>
-          {["light", "caveman", "dedup", "headroom", "rtk", "terse", "ultra"].map((item) => <option key={item}>{item}</option>)}
+          {compressionModes.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
         <textarea value={text} onChange={(event) => setText(event.target.value)} className={field + " min-h-28 py-2"} />
         <button className={button} type="submit">Preview</button>
@@ -726,6 +829,7 @@ export function AgentsPage() {
 }
 
 export function ServicesPage() {
+  const embedded = useLoad(() => listEmbeddedServices());
   const { data, error, setError, reload } = useLoad(() => listBookmarks());
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -743,6 +847,31 @@ export function ServicesPage() {
   }
   return (
     <Frame title="Services">
+      <section className="panel-card panel-card-body mb-4">
+        <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Embedded services</h2>
+        <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
+          Local dashboards opened through WowRouter's service proxy. Only hosts on the allow-list in
+          Settings → Advanced / safety-gated can be proxied — this is never an open proxy, and it is off by default.
+        </p>
+        {embedded.error && <p className="mt-2 text-sm text-gray-500">Service list unavailable from the server yet ({embedded.error}). Turn on the service proxy in Settings once the server exposes it.</p>}
+        <div className="mt-3 grid gap-2">
+          {(embedded.data?.services ?? []).map((service) => (
+            <div key={service.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700">
+              <div className="min-w-0">
+                <p className="font-medium text-gray-900 dark:text-white">{service.name}</p>
+                <p className="truncate font-mono text-xs text-gray-500">{service.host || service.url}</p>
+              </div>
+              {service.allowed ? (
+                <a href={service.proxyPath || service.url} target="_blank" rel="noreferrer" className="rounded-lg bg-brand-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-600">Open</a>
+              ) : (
+                <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-500 dark:bg-white/10" title="Add this host to the allow-list in Settings">Not allow-listed</span>
+              )}
+            </div>
+          ))}
+          {embedded.data && embedded.data.services.length === 0 && <p className="text-sm text-gray-500">No embedded services reported. Add hosts to the allow-list in Settings, or bookmark a local dashboard below.</p>}
+        </div>
+      </section>
+      <h2 className="mb-2 text-sm font-semibold text-gray-900 dark:text-white">Bookmarks</h2>
       {error && <p className="mb-3 text-sm text-error-500">{error}</p>}
       <form onSubmit={onAdd} className="panel-card panel-card-body mb-4 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
         <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Name" className={field} />

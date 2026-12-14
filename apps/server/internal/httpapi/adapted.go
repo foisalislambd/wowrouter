@@ -19,6 +19,10 @@ import (
 func (s *Server) dispatchChat(w http.ResponseWriter, r *http.Request, source, keyID string, route store.Route, body []byte, started time.Time, retry bool) bool {
 	if open, reason := s.gates().Open(route.Model.ProviderSlug, route.Model.ID, time.Now()); open {
 		if retry {
+			_ = s.addRouteLog(r, store.LogInput{
+				Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
+				StatusCode: http.StatusServiceUnavailable, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: reason,
+			})
 			return false
 		}
 		s.failChat(w, source, keyID, route.Model.ID, http.StatusServiceUnavailable, "server_error", "circuit_open", reason, started)
@@ -54,6 +58,10 @@ func (s *Server) proxyAdapted(w http.ResponseWriter, r *http.Request, source, ke
 	prep, err := s.prepareAdapted(r, route, body)
 	if err != nil {
 		if retry {
+			_ = s.addRouteLog(r, store.LogInput{
+				Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
+				StatusCode: http.StatusBadRequest, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: err.Error(),
+			})
 			return false
 		}
 		s.failChat(w, source, keyID, route.Model.ID, http.StatusBadRequest, "invalid_request_error", "invalid_body", err.Error(), started)
@@ -72,6 +80,10 @@ func (s *Server) proxyAdapted(w http.ResponseWriter, r *http.Request, source, ke
 	resp, err := s.OpenAI.Send(r.Context(), prep.Method, prep.URL, prep.Body, prep.Header)
 	if err != nil {
 		if retry {
+			_ = s.addRouteLog(r, store.LogInput{
+				Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
+				StatusCode: http.StatusBadGateway, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: err.Error(),
+			})
 			return false
 		}
 		s.failChat(w, source, keyID, route.Model.ID, http.StatusBadGateway, "server_error", "upstream_error", err.Error(), started)
@@ -87,6 +99,10 @@ func (s *Server) proxyAdapted(w http.ResponseWriter, r *http.Request, source, ke
 	if resp.StatusCode >= 400 {
 		payload, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		if retry {
+			_ = s.addRouteLog(r, store.LogInput{
+				Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
+				StatusCode: resp.StatusCode, LatencyMS: int(time.Since(started).Milliseconds()), ErrorMessage: upstreamErrorMessage(payload),
+			})
 			return false
 		}
 		s.failChat(w, source, keyID, route.Model.ID, resp.StatusCode, "server_error", "upstream_error", upstreamErrorMessage(payload), started)
