@@ -214,6 +214,43 @@ func TestPluginManifestAndEnableGating(t *testing.T) {
 	if _, err := RunPlugin(context.Background(), dir, []string{"broken"}, "broken", nil); err == nil {
 		t.Fatal("broken plugin ran")
 	}
+
+	// A plugin folder that is a symlink to somewhere else is not contained.
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "manifest.json"), []byte(`{"name":"linked","version":"1.0.0","permissions":[],"command":["run.sh"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	linked, err := DiscoverPlugins(dir, []string{"linked"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var escaped Plugin
+	for _, plugin := range linked {
+		if plugin.Manifest.Name == "linked" {
+			escaped = plugin
+		}
+	}
+	if escaped.Error == "" || escaped.Enabled {
+		t.Fatalf("symlink plugin = %+v", escaped)
+	}
+
+	// A command that is a symlink out of the plugin folder must not run.
+	if err := os.Symlink("/bin/echo", filepath.Join(dir, "echoer", "escape")); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "echoer", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "echoer", "manifest.json"), []byte(strings.Replace(string(raw), `"run.sh"`, `"escape"`, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RunPlugin(context.Background(), dir, []string{"echoer"}, "echoer", json.RawMessage(`{}`)); err == nil || !strings.Contains(err.Error(), "escapes") {
+		t.Fatalf("symlink command err = %v", err)
+	}
 }
 
 func TestShellAllowlist(t *testing.T) {

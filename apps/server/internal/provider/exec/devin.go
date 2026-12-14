@@ -83,6 +83,9 @@ type acpOptions struct {
 func runACPTurn(ctx context.Context, opts acpOptions) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, opts.timeout)
 	defer cancel()
+	if err := PermitLocalCLI(ctx, opts.bin); err != nil {
+		return "", err
+	}
 	cmd := exec.CommandContext(ctx, opts.bin, "acp", "--agent-type", "summarizer")
 	cmd.Env = opts.env
 	cmd.Dir = opts.cwd

@@ -195,8 +195,19 @@ export function SafetySettingsSection({ initial }: { initial?: SafetySettings })
         </Toggle>
 
         <Toggle
+          title="Local CLI executors"
+          warning="Auggie, Codex app-server, Devin CLI, and ZCode spawn a binary on a chat request. Off by default. Allow-list each absolute path. A binary on the shell allow-list is also accepted while shell launch is on. A panel password is required before this can be turned on."
+          checked={safety.localCli.enabled}
+          onChange={(enabled) => set({ localCli: { ...safety.localCli, enabled } })}
+        >
+          <label className="block text-sm">
+            Allowed binaries (one absolute path per line)
+            <textarea value={lines(safety.localCli.allowlist)} onChange={(event) => set({ localCli: { ...safety.localCli, allowlist: parseLines(event.target.value) } })} rows={3} placeholder={"/usr/local/bin/codex\n/usr/local/bin/auggie"} className={`mt-1 ${area}`} />
+          </label>
+        </Toggle>
+        <Toggle
           title="Shell launch (CLI / ACP / conductor agents)"
-          warning="Lets WowRouter start local agent programs. Only binaries on your allow-list can run, and the exact command is shown before the first run of each one."
+          warning="Lets WowRouter start local agent programs. Only binaries on your allow-list can run, and the server issues a one-time token for the exact command before it runs. A panel password is required before this can be turned on."
           checked={safety.shell.enabled}
           onChange={(enabled) => set({ shell: { ...safety.shell, enabled } })}
         >

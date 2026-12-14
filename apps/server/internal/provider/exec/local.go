@@ -183,6 +183,9 @@ func envDuration(name string, fallback time.Duration) time.Duration {
 // runTextPipe runs a one-shot CLI that reads the prompt on stdin and prints
 // the answer on stdout. No shell: argv is a fixed list.
 func runTextPipe(ctx context.Context, bin string, args []string, env []string, prompt string) (string, string, error) {
+	if err := PermitLocalCLI(ctx, bin); err != nil {
+		return "", "", err
+	}
 	cmd := exec.CommandContext(ctx, bin, args...)
 	if env != nil {
 		cmd.Env = env

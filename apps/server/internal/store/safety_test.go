@@ -24,7 +24,7 @@ func TestSafetySettingsDefaultOffAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.MitmEnabled || cfg.RelayEnabled || cfg.PluginsEnabled || cfg.ShellEnabled ||
-		cfg.RadarEnabled || cfg.RadarShareEnabled {
+		cfg.RadarEnabled || cfg.RadarShareEnabled || cfg.LocalCLIEnabled {
 		t.Fatalf("safety features not off by default: %+v", cfg)
 	}
 	if cfg.MitmBind != "127.0.0.1" || cfg.MitmPort != 8899 {
@@ -48,6 +48,13 @@ func TestSafetySettingsDefaultOffAndValidation(t *testing.T) {
 		t.Fatal("URL as allow host accepted")
 	}
 
+	if _, err := s.SaveSafetySettings(SafetySettings{LocalCLIEnabled: true, LocalCLIAllowBinaries: []string{"/usr/bin/true"}}); err == nil {
+		t.Fatal("local CLI executors enabled without a panel password")
+	}
+	if err := s.ConfigurePanelAuth(true, "correct horse", ""); err != nil {
+		t.Fatal(err)
+	}
+
 	// A valid save round-trips and normalizes.
 	cfg.MitmEnabled = true
 	cfg.RelayAllowHosts = []string{"API.Example.com", "api.example.com"}
@@ -64,5 +71,8 @@ func TestSafetySettingsDefaultOffAndValidation(t *testing.T) {
 	}
 	if !loaded.MitmEnabled || loaded.RelayEnabled {
 		t.Fatalf("round-trip mismatch: %+v", loaded)
+	}
+	if err := s.ConfigurePanelAuth(false, "", "correct horse"); err == nil {
+		t.Fatal("panel password removed while MITM is still on")
 	}
 }

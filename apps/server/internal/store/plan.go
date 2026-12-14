@@ -30,6 +30,17 @@ type Plan struct {
 	Config      ComboConfig
 	Synthesizer *Route
 	Judge       *Route
+	// Pipeline is set for the pipeline strategy. A hop is either a model
+	// route or a combo-ref (fallback/id) that runs as one black-box step.
+	Pipeline []PipelineHop
+}
+
+// PipelineHop is one pipeline step in saved order.
+type PipelineHop struct {
+	Route    Route
+	ComboRef string
+	Template string
+	Model    bool
 }
 
 func normalizeCombo(value string) (string, error) {
@@ -101,9 +112,32 @@ func (s *Store) resolveCombo(modelRef string) (Plan, error) {
 	}
 	config := decodeComboConfig(configJSON)
 	routes := make([]Route, 0, len(models))
+	hops := make([]PipelineHop, 0, len(models))
 	usedWeights := make([]int, 0, len(models))
 	usedTemplates := make([]string, 0, len(models))
 	for i, modelID := range models {
+		template := ""
+		if i < len(config.StepTemplates) {
+			template = config.StepTemplates[i]
+		}
+		if strategy == routeplan.StrategyPipeline && strings.HasPrefix(modelID, "fallback/") {
+			var exists int
+			err := s.db.QueryRow(`SELECT 1 FROM fallbacks WHERE id = ?`, strings.TrimPrefix(modelID, "fallback/")).Scan(&exists)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return Plan{}, err
+			}
+			weight := 1
+			if i < len(weights) {
+				weight = weights[i]
+			}
+			hops = append(hops, PipelineHop{ComboRef: modelID, Template: template})
+			usedWeights = append(usedWeights, weight)
+			usedTemplates = append(usedTemplates, template)
+			continue
+		}
 		route, err := s.ResolveRoute(modelID)
 		if errors.Is(err, ErrNotFound) {
 			continue
@@ -117,13 +151,12 @@ func (s *Store) resolveCombo(modelRef string) (Plan, error) {
 		}
 		routes = append(routes, route)
 		usedWeights = append(usedWeights, weight)
-		template := ""
-		if i < len(config.StepTemplates) {
-			template = config.StepTemplates[i]
-		}
 		usedTemplates = append(usedTemplates, template)
+		if strategy == routeplan.StrategyPipeline {
+			hops = append(hops, PipelineHop{Route: route, Template: template, Model: true})
+		}
 	}
-	if len(routes) == 0 {
+	if len(routes) == 0 && len(hops) == 0 {
 		return Plan{}, ErrFallbackEmpty
 	}
 	config.StepTemplates = usedTemplates
@@ -131,6 +164,7 @@ func (s *Store) resolveCombo(modelRef string) (Plan, error) {
 	if routeplan.IsMultiModel(strategy) {
 		// Panel/candidate/step order is the saved order; nothing re-ranks it.
 		plan.Routes = routes
+		plan.Pipeline = hops
 		if aux, err := s.resolveAuxRoute(config.SynthesizerModel); err != nil {
 			return Plan{}, err
 		} else {

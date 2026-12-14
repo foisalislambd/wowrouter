@@ -46,12 +46,14 @@ package httpapi
 //	     -> {"output": any}
 //	POST /api/safety/shell/preview  body {"binary": string, "args": [string]}
 //	     -> {"command": string, "allowed": bool, "enabled": bool}
+//	POST /api/safety/shell/preview  also returns confirmationToken when the
+//	     command is allowed. The token is single-use and bound to that command.
 //	POST /api/safety/shell/run
-//	     body {"binary": string, "args": [string], "confirmed": bool,
-//	           "timeoutSec": int}
+//	     body {"binary": string, "args": [string],
+//	           "confirmationToken": string, "timeoutSec": int}
 //	     -> {"command", "exitCode", "stdout", "stderr", "truncated",
 //	         "durationMs"}; 403 unless shellEnabled, binary allow-listed,
-//	         and confirmed is true (panel shows preview first)
+//	         and confirmationToken was issued for this exact command
 //	GET  /api/safety/radar
 //	     -> {"enabled": bool, "sharing": bool, "radar": Radar}
 //	POST /api/safety/radar/share -> {"shared": true}; 403 unless
@@ -63,23 +65,35 @@ package httpapi
 // radarShareEnabled, radarShareUrl.
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"net"
 	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"airoute/server/internal/safety"
 	"airoute/server/internal/store"
 )
 
+// shellGrant is a server-issued, one-time confirmation for one exact command.
+type shellGrant struct {
+	command string
+	expires time.Time
+}
+
+const shellGrantTTL = 2 * time.Minute
+
 var safetyWarnings = map[string]string{
-	"mitm":    "The MITM proxy decrypts HTTPS traffic from clients that trust its local CA. Only enable it on your own machine, install the CA only where you need capture, and remove it when done.",
-	"relay":   "The relay proxies requests to allow-listed hosts only. Anyone who can reach this panel can use it, so keep the allow-list short.",
-	"plugins": "Plugins are external programs from a folder you choose. They run with your user permissions; enable only plugins you trust.",
-	"shell":   "Shell launch runs allow-listed binaries with your user permissions. The exact command is shown for confirmation before it runs.",
-	"radar":   "Radar stats are computed locally from your usage. Nothing leaves this machine unless you separately enable sharing to a URL you configure.",
+	"mitm":     "The MITM proxy decrypts HTTPS traffic from clients that trust its local CA. Only enable it on your own machine, install the CA only where you need capture, and remove it when done.",
+	"relay":    "The relay proxies requests to allow-listed hosts only. Anyone who can reach this panel can use it, so keep the allow-list short.",
+	"plugins":  "Plugins are external programs from a folder you choose. They run with your user permissions; enable only plugins you trust.",
+	"shell":    "Shell launch runs allow-listed binaries with your user permissions. The panel must have a password, and the server issues a one-time token for the exact command before it runs.",
+	"localCli": "Local CLI executors (Auggie, Codex app-server, Devin CLI, ZCode) spawn a binary on ordinary chat requests. They stay off until you enable them and allow-list each absolute path. The shell allow-list also counts when shell launch is on.",
+	"radar":    "Radar stats are computed locally from your usage. Nothing leaves this machine unless you separately enable sharing to a URL you configure.",
 }
 
 func (s *Server) safetyRoutes(mux *http.ServeMux) {
@@ -443,12 +457,18 @@ func (s *Server) shellPreview(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"command": safety.ShellPreview(body.Binary, body.Args),
-		"allowed": safety.ShellAllowed(cfg.ShellAllowBinaries, body.Binary),
+	command := safety.ShellPreview(body.Binary, body.Args)
+	allowed := cfg.ShellEnabled && safety.ShellAllowed(cfg.ShellAllowBinaries, body.Binary)
+	payload := map[string]any{
+		"command": command,
+		"allowed": allowed,
 		"enabled": cfg.ShellEnabled,
 		"warning": safetyWarnings["shell"],
-	})
+	}
+	if allowed {
+		payload["confirmationToken"] = s.issueShellGrant(command)
+	}
+	writeJSON(w, http.StatusOK, payload)
 }
 
 func (s *Server) shellRun(w http.ResponseWriter, r *http.Request) {
@@ -461,18 +481,19 @@ func (s *Server) shellRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Binary     string   `json:"binary"`
-		Args       []string `json:"args"`
-		Confirmed  bool     `json:"confirmed"`
-		TimeoutSec int      `json:"timeoutSec"`
+		Binary            string   `json:"binary"`
+		Args              []string `json:"args"`
+		ConfirmationToken string   `json:"confirmationToken"`
+		TimeoutSec        int      `json:"timeoutSec"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	if !body.Confirmed {
+	command := safety.ShellPreview(body.Binary, body.Args)
+	if !s.consumeShellGrant(body.ConfirmationToken, command) {
 		writeAPIError(w, http.StatusForbidden,
-			"confirm the exact command first: "+safety.ShellPreview(body.Binary, body.Args))
+			"a one-time confirmation token for this exact command is required: "+command)
 		return
 	}
 	result, err := safety.RunShell(r.Context(), cfg.ShellAllowBinaries, body.Binary, body.Args, body.TimeoutSec)
@@ -485,6 +506,42 @@ func (s *Server) shellRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) issueShellGrant(command string) string {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return ""
+	}
+	token := hex.EncodeToString(raw)
+	s.confirmMu.Lock()
+	defer s.confirmMu.Unlock()
+	if s.shellGrants == nil {
+		s.shellGrants = map[string]shellGrant{}
+	}
+	now := time.Now()
+	for key, grant := range s.shellGrants {
+		if now.After(grant.expires) {
+			delete(s.shellGrants, key)
+		}
+	}
+	s.shellGrants[token] = shellGrant{command: command, expires: now.Add(shellGrantTTL)}
+	return token
+}
+
+func (s *Server) consumeShellGrant(token, command string) bool {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return false
+	}
+	s.confirmMu.Lock()
+	defer s.confirmMu.Unlock()
+	grant, ok := s.shellGrants[token]
+	if !ok || time.Now().After(grant.expires) || grant.command != command {
+		return false
+	}
+	delete(s.shellGrants, token)
+	return true
 }
 
 func (s *Server) radarStats() (safety.Radar, error) {

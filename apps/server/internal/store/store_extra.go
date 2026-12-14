@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"airoute/server/internal/catalog"
+	"airoute/server/internal/routeplan"
 )
 
 func (s *Store) GetLog(id int64) (RequestLog, error) {
@@ -137,7 +138,36 @@ func (s *Store) SaveFallbackConfig(name string, models []string, strategy string
 	cleanTemplates := make([]string, 0, len(models))
 	for i, modelID := range models {
 		modelID = strings.TrimSpace(modelID)
-		if modelID == "" || seen[modelID] || strings.HasPrefix(modelID, "fallback/") {
+		if modelID == "" || seen[modelID] {
+			continue
+		}
+		if strings.HasPrefix(modelID, "fallback/") {
+			if strategy != routeplan.StrategyPipeline {
+				continue
+			}
+			refID := strings.TrimPrefix(modelID, "fallback/")
+			if refID == "" || refID == id {
+				return Fallback{}, errString("a pipeline step cannot reference its own combo")
+			}
+			var exists int
+			if err := s.db.QueryRow(`SELECT 1 FROM fallbacks WHERE id = ?`, refID).Scan(&exists); err != nil {
+				return Fallback{}, errString("pipeline combo-ref not found: " + modelID)
+			}
+			weight := 1
+			if i < len(weights) {
+				weight = weights[i]
+			}
+			if weight < 1 || weight > 100 {
+				return Fallback{}, errString("weights must be from 1 to 100")
+			}
+			seen[modelID] = true
+			clean = append(clean, modelID)
+			cleanWeights = append(cleanWeights, weight)
+			template := ""
+			if config != nil && i < len(config.StepTemplates) {
+				template = config.StepTemplates[i]
+			}
+			cleanTemplates = append(cleanTemplates, template)
 			continue
 		}
 		route, err := s.ResolveRoute(modelID)
@@ -166,8 +196,8 @@ func (s *Store) SaveFallbackConfig(name string, models []string, strategy string
 	if len(clean) < 2 {
 		return Fallback{}, errFallbackModels
 	}
-	if (strategy == "fusion" || strategy == "jev") && len(clean) > MaxPanelModels {
-		return Fallback{}, errString("fusion and jev combos are limited to 40 models")
+	if (strategy == "fusion" || strategy == "jev" || strategy == "judge") && len(clean) > MaxPanelModels {
+		return Fallback{}, errString("fusion, jev, and judge combos are limited to 40 models")
 	}
 	finalConfig := ComboConfig{}
 	if config != nil {

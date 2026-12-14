@@ -58,17 +58,25 @@ func DiscoverPlugins(dir string, enabled []string) ([]Plugin, error) {
 		on[name] = true
 	}
 	out := []Plugin{}
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, fmt.Errorf("plugin folder cannot be resolved: %w", err)
+	}
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		pluginDir := filepath.Join(dir, entry.Name())
+		info, statErr := os.Stat(pluginDir)
+		if statErr != nil || !info.IsDir() {
 			continue
 		}
-		pluginDir := filepath.Join(dir, entry.Name())
 		raw, err := os.ReadFile(filepath.Join(pluginDir, "manifest.json"))
 		if err != nil {
 			continue // not a plugin folder
 		}
 		plugin := Plugin{Dir: pluginDir}
-		if err := json.Unmarshal(raw, &plugin.Manifest); err != nil {
+		if err := withinDir(root, pluginDir); err != nil {
+			plugin.Manifest.Name = entry.Name()
+			plugin.Error = err.Error()
+		} else if err := json.Unmarshal(raw, &plugin.Manifest); err != nil {
 			plugin.Manifest.Name = entry.Name()
 			plugin.Error = "manifest.json is not valid JSON: " + err.Error()
 		} else if err := validateManifest(plugin.Manifest); err != nil {
@@ -82,6 +90,23 @@ func DiscoverPlugins(dir string, enabled []string) ([]Plugin, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Manifest.Name < out[j].Manifest.Name })
 	return out, nil
+}
+
+// withinDir reports whether target stays inside root after symlink resolution.
+func withinDir(root, target string) error {
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return fmt.Errorf("plugin folder cannot be resolved: %w", err)
+	}
+	resolved, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		return fmt.Errorf("path cannot be resolved: %w", err)
+	}
+	rel, err := filepath.Rel(resolvedRoot, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("plugin path escapes the plugin folder")
+	}
+	return nil
 }
 
 func validateManifest(m Manifest) error {
@@ -145,6 +170,16 @@ func RunPlugin(ctx context.Context, dir string, enabled []string, name string, i
 		return nil, err
 	}
 	argv := append([]string{filepath.Join(found.Dir, found.Manifest.Command[0])}, found.Manifest.Command[1:]...)
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, fmt.Errorf("plugin folder cannot be resolved: %w", err)
+	}
+	if err := withinDir(root, found.Dir); err != nil {
+		return nil, err
+	}
+	if err := withinDir(root, argv[0]); err != nil {
+		return nil, fmt.Errorf("plugin %q command escapes the plugin folder", name)
+	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = found.Dir
 	cmd.Stdin = bytes.NewReader(payload)

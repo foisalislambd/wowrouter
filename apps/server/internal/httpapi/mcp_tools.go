@@ -17,8 +17,8 @@ import (
 // Expanded MCP tools mirroring OmniRoute's MCP breadth: provider CRUD, key
 // management, combo/strategy management, activity search/export, webhooks,
 // cache, quota, settings, compression, and health. Read tools need the same
-// router key as every MCP call; mutating tools additionally need a panel
-// session when the panel password is on, exactly like the HTTP panel API.
+// router key as every MCP call. Mutating tools also need a panel password,
+// a signed-in session, and a localhost Host/Origin, same as the panel API.
 
 var mcpMutatingTools = map[string]bool{
 	"update_provider": true, "enable_provider": true, "disable_provider": true,
@@ -141,12 +141,23 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, id any, nam
 		args = map[string]any{}
 	}
 	if mcpMutatingTools[name] {
-		if locked, err := s.Store.PanelLocked(); err == nil && locked {
-			ok, err := s.sessionOK(r)
-			if err != nil || !ok {
-				writeJSON(w, http.StatusOK, mcpError(id, -32001, "panel password is on: sign in to the panel and send the session cookie to use mutating MCP tools"))
-				return true
-			}
+		if !loopbackMutation(r) {
+			writeJSON(w, http.StatusOK, mcpError(id, -32001, "mutating MCP tools are only accepted from localhost"))
+			return true
+		}
+		locked, err := s.Store.PanelAuthEnabled()
+		if err != nil {
+			writeJSON(w, http.StatusOK, mcpError(id, -32000, err.Error()))
+			return true
+		}
+		if !locked {
+			writeJSON(w, http.StatusOK, mcpError(id, -32001, "set a panel password and sign in before using mutating MCP tools"))
+			return true
+		}
+		ok, err := s.sessionOK(r)
+		if err != nil || !ok {
+			writeJSON(w, http.StatusOK, mcpError(id, -32001, "panel password is on: sign in to the panel and send the session cookie to use mutating MCP tools"))
+			return true
 		}
 	}
 	text, err := s.runMCPTool(r, name, args)

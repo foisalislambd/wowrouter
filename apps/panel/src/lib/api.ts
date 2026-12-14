@@ -417,6 +417,7 @@ export type SafetySettings = {
   serviceProxy: { enabled: boolean; allowlist: string[] }
   plugins: { enabled: boolean; folder: string }
   shell: { enabled: boolean; allowlist: string[] }
+  localCli: { enabled: boolean; allowlist: string[] }
   radar: { enabled: boolean; share: boolean }
 }
 
@@ -426,6 +427,7 @@ export const defaultSafety: SafetySettings = {
   serviceProxy: { enabled: false, allowlist: [] },
   plugins: { enabled: false, folder: "" },
   shell: { enabled: false, allowlist: [] },
+  localCli: { enabled: false, allowlist: [] },
   radar: { enabled: false, share: false },
 }
 
@@ -452,6 +454,8 @@ type ServerSafety = {
   enabledPlugins: string[] | null
   shellEnabled: boolean
   shellAllowBinaries: string[] | null
+  localCliEnabled: boolean
+  localCliAllowBinaries: string[] | null
   radarEnabled: boolean
   radarShareEnabled: boolean
   radarShareUrl: string
@@ -465,6 +469,7 @@ function safetyFromServer(s: ServerSafety): SafetySettings {
     serviceProxy: { enabled: s.relayEnabled, allowlist: s.relayAllowHosts ?? [] },
     plugins: { enabled: s.pluginsEnabled, folder: s.pluginDir || "" },
     shell: { enabled: s.shellEnabled, allowlist: s.shellAllowBinaries ?? [] },
+    localCli: { enabled: s.localCliEnabled, allowlist: s.localCliAllowBinaries ?? [] },
     radar: { enabled: s.radarEnabled, share: s.radarShareEnabled },
   }
 }
@@ -489,6 +494,8 @@ export async function saveSafety(safety: SafetySettings) {
     enabledPlugins: lastServerSafety?.enabledPlugins ?? [],
     shellEnabled: safety.shell.enabled,
     shellAllowBinaries: safety.shell.allowlist,
+    localCliEnabled: safety.localCli.enabled,
+    localCliAllowBinaries: safety.localCli.allowlist,
     radarEnabled: safety.radar.enabled,
     radarShareEnabled: safety.radar.share,
     radarShareUrl: lastServerSafety?.radarShareUrl ?? "",

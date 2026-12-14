@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Server) finishExecutor(w http.ResponseWriter, r *http.Request, source, keyID string, route store.Route, body []byte, started time.Time, retry bool) bool {
-	result, err := exec.Chat(r.Context(), route.Model.ProviderSlug, route.Model.UpstreamID, route.APIKey, body)
+	result, err := exec.Chat(s.withLocalCLI(r.Context()), route.Model.ProviderSlug, route.Model.UpstreamID, route.APIKey, body)
 	if result.UpdatedSecret != "" && route.AccountID != "" {
 		// Rotated credential (copilot-m365 refresh): persist it back to
 		// the account it came from. Failure is logged, not fatal.

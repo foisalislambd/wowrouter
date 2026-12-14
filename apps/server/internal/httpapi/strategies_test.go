@@ -22,6 +22,8 @@ type fakeUpstream struct {
 	mu         sync.Mutex
 	calls      []string // "model|last-user-content"
 	fail       map[string]bool
+	failLeft   map[string]int
+	failStatus map[string]int
 	delay      map[string]time.Duration
 	judgeReply string
 	cur, max   atomic.Int32
@@ -49,6 +51,11 @@ func (f *fakeUpstream) handler(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.calls = append(f.calls, body.Model+"|"+lastUser)
 	fail := f.fail[body.Model]
+	if f.failLeft[body.Model] > 0 {
+		f.failLeft[body.Model]--
+		fail = true
+	}
+	code := f.failStatus[body.Model]
 	delay := f.delay[body.Model]
 	judgeReply := f.judgeReply
 	f.mu.Unlock()
@@ -66,8 +73,11 @@ func (f *fakeUpstream) handler(w http.ResponseWriter, r *http.Request) {
 	f.cur.Add(-1)
 
 	if fail {
+		if code == 0 {
+			code = http.StatusInternalServerError
+		}
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
+		w.WriteHeader(code)
 		_, _ = w.Write([]byte(`{"error":{"message":"boom"}}`))
 		return
 	}
@@ -304,21 +314,21 @@ func TestPipelineStepFailureIsExplicit(t *testing.T) {
 
 func TestJevPicksBestCandidate(t *testing.T) {
 	f := newStrategyFixture(t)
-	model := f.save(t, "Judge", "jev", []string{"gpt-4o-mini", "gpt-4o"},
+	model := f.save(t, "Judge", "judge", []string{"gpt-4o-mini", "gpt-4o"},
 		store.ComboConfig{JudgeModel: "gpt-6-luna"})
 	rec := f.chat(model, false)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "answer from gpt-4o") {
-		t.Fatalf("jev %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("judge %d %s", rec.Code, rec.Body.String())
 	}
 	scores := rec.Header().Get("X-WowRouter-Jev-Scores")
 	if !strings.Contains(scores, f.models["gpt-4o-mini"]) || !strings.Contains(scores, `"score":9`) {
-		t.Fatalf("jev scores header = %q", scores)
+		t.Fatalf("judge scores header = %q", scores)
 	}
 	if !strings.Contains(rec.Body.String(), `"wowrouter"`) || !strings.Contains(rec.Body.String(), `"scores"`) {
-		t.Fatalf("jev metadata missing: %s", rec.Body.String())
+		t.Fatalf("judge metadata missing: %s", rec.Body.String())
 	}
 	notes := strings.Join(f.routeNotes(t), "\n")
-	for _, want := range []string{"jev candidate 1/2", "jev candidate 2/2", "jev judge", "parent fallback/judge"} {
+	for _, want := range []string{"judge candidate 1/2", "judge candidate 2/2", "judge →", "parent fallback/judge"} {
 		if !strings.Contains(notes, want) {
 			t.Fatalf("activity notes missing %q:\n%s", want, notes)
 		}
@@ -328,11 +338,11 @@ func TestJevPicksBestCandidate(t *testing.T) {
 func TestJevJudgeParseFallback(t *testing.T) {
 	f := newStrategyFixture(t)
 	f.fake.judgeReply = "both look fine to me"
-	model := f.save(t, "Judge", "jev", []string{"gpt-4o-mini", "gpt-4o"},
+	model := f.save(t, "Judge", "judge", []string{"gpt-4o-mini", "gpt-4o"},
 		store.ComboConfig{JudgeModel: "gpt-6-luna"})
 	rec := f.chat(model, false)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "answer from gpt-4o-mini") {
-		t.Fatalf("jev fallback %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("judge fallback %d %s", rec.Code, rec.Body.String())
 	}
 	if got := rec.Header().Get("X-WowRouter-Jev-Fallback"); got != "judge_unparseable" {
 		t.Fatalf("fallback header = %q", got)
@@ -344,15 +354,15 @@ func TestJevJudgeParseFallback(t *testing.T) {
 
 func TestJevStreaming(t *testing.T) {
 	f := newStrategyFixture(t)
-	model := f.save(t, "Judge", "jev", []string{"gpt-4o-mini", "gpt-4o"},
+	model := f.save(t, "Judge", "judge", []string{"gpt-4o-mini", "gpt-4o"},
 		store.ComboConfig{JudgeModel: "gpt-6-luna"})
 	rec := f.chat(model, true)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "answer from gpt-4o") ||
 		!strings.Contains(rec.Body.String(), "[DONE]") {
-		t.Fatalf("jev stream %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("judge stream %d %s", rec.Code, rec.Body.String())
 	}
 	if rec.Header().Get("X-WowRouter-Jev-Scores") == "" {
-		t.Fatal("jev scores header missing on stream")
+		t.Fatal("judge scores header missing on stream")
 	}
 }
 
@@ -397,6 +407,7 @@ func TestComboConfigAPI(t *testing.T) {
 	body := `{"name":"Team","strategy":"fusion","models":["` + f.models["gpt-4o-mini"] + `","` + f.models["gpt-4o"] +
 		`"],"config":{"synthesizerModel":"` + f.models["gpt-6-luna"] + `","timeoutMs":5000,"maxParallel":2,"stepTemplates":["a","b"]}}`
 	req := httptest.NewRequest(http.MethodPost, "/api/fallbacks", strings.NewReader(body))
+	req.Host = "127.0.0.1"
 	rec := httptest.NewRecorder()
 	f.server.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"synthesizerModel"`) ||
@@ -410,9 +421,10 @@ func TestComboConfigAPI(t *testing.T) {
 		!strings.Contains(listRec.Body.String(), `"strategy":"fusion"`) {
 		t.Fatalf("list fallbacks %d %s", listRec.Code, listRec.Body.String())
 	}
-	bad := `{"name":"Bad","strategy":"jev","models":["` + f.models["gpt-4o-mini"] + `","` + f.models["gpt-4o"] +
+	bad := `{"name":"Bad","strategy":"judge","models":["` + f.models["gpt-4o-mini"] + `","` + f.models["gpt-4o"] +
 		`"],"config":{"maxParallel":99}}`
 	badReq := httptest.NewRequest(http.MethodPost, "/api/fallbacks", strings.NewReader(bad))
+	badReq.Host = "127.0.0.1"
 	badRec := httptest.NewRecorder()
 	f.server.Handler().ServeHTTP(badRec, badReq)
 	if badRec.Code != http.StatusBadRequest {

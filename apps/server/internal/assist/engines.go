@@ -3,7 +3,9 @@ package assist
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -319,25 +321,44 @@ func (c *Compressor) downloadLLMLingua(state *DownloadState) error {
 		Siblings []struct {
 			Name string `json:"rfilename"`
 			Size int64  `json:"size"`
+			LFS  struct {
+				OID    string `json:"oid"`
+				SHA256 string `json:"sha256"`
+				Size   int64  `json:"size"`
+			} `json:"lfs"`
 		} `json:"siblings"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&listing); err != nil {
 		return fmt.Errorf("list model files: %w", err)
 	}
 	var files []struct {
-		Name string
-		Size int64
+		Name   string
+		Size   int64
+		SHA256 string
 	}
 	var total int64
 	for _, sibling := range listing.Siblings {
 		if sibling.Name == "" || sibling.Name == ".gitattributes" || strings.HasSuffix(sibling.Name, ".md") {
 			continue
 		}
+		sum := sibling.LFS.SHA256
+		if sum == "" {
+			sum = strings.TrimPrefix(sibling.LFS.OID, "sha256:")
+		}
+		sum = strings.ToLower(strings.TrimSpace(sum))
+		if len(sum) != 64 {
+			return fmt.Errorf("model file %q has no SHA-256 checksum in the Hugging Face listing", sibling.Name)
+		}
+		size := sibling.Size
+		if sibling.LFS.Size > 0 {
+			size = sibling.LFS.Size
+		}
 		files = append(files, struct {
-			Name string
-			Size int64
-		}{sibling.Name, sibling.Size})
-		total += sibling.Size
+			Name   string
+			Size   int64
+			SHA256 string
+		}{sibling.Name, size, sum})
+		total += size
 	}
 	if len(files) == 0 {
 		return fmt.Errorf("model repo %s listed no downloadable files", llmlinguaRepo)
@@ -358,14 +379,14 @@ func (c *Compressor) downloadLLMLingua(state *DownloadState) error {
 			return err
 		}
 		url := base + "/" + llmlinguaRepo + "/resolve/main/" + file.Name
-		if err := c.downloadFile(downloadClient, url, target, state); err != nil {
+		if err := c.downloadFile(downloadClient, url, target, file.SHA256, state); err != nil {
 			return err
 		}
 	}
 	return os.WriteFile(filepath.Join(state.Dir, ".complete"), []byte(llmlinguaRepo+"\n"), 0o644)
 }
 
-func (c *Compressor) downloadFile(client *http.Client, url, target string, state *DownloadState) error {
+func (c *Compressor) downloadFile(client *http.Client, url, target, wantSHA string, state *DownloadState) error {
 	resp, err := client.Get(url)
 	if err != nil {
 		return fmt.Errorf("download %s: %w", filepath.Base(target), err)
@@ -379,6 +400,7 @@ func (c *Compressor) downloadFile(client *http.Client, url, target string, state
 	if err != nil {
 		return err
 	}
+	sum := sha256.New()
 	buf := make([]byte, 64<<10)
 	for {
 		n, readErr := resp.Body.Read(buf)
@@ -387,6 +409,7 @@ func (c *Compressor) downloadFile(client *http.Client, url, target string, state
 				out.Close()
 				return err
 			}
+			_, _ = sum.Write(buf[:n])
 			c.mu.Lock()
 			state.Bytes += int64(n)
 			if state.Total > 0 {
@@ -407,6 +430,11 @@ func (c *Compressor) downloadFile(client *http.Client, url, target string, state
 	}
 	if err := out.Close(); err != nil {
 		return err
+	}
+	got := hex.EncodeToString(sum.Sum(nil))
+	if got != strings.ToLower(wantSHA) {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("checksum mismatch for %s: got %s, listing says %s", filepath.Base(target), got, wantSHA)
 	}
 	return os.Rename(tmp, target)
 }

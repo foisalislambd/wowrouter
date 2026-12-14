@@ -87,12 +87,14 @@ func TestGitLabDuckAndDevice(t *testing.T) {
 		t.Fatalf("duck %d %s", duck.Code, duck.Body.String())
 	}
 	start := httptest.NewRequest(http.MethodPost, "/api/providers/ghe-copilot/oauth/device", strings.NewReader(`{"clientId":"Iv1.example"}`))
+	start.Host = "127.0.0.1"
 	startRec := httptest.NewRecorder()
 	server.Handler().ServeHTTP(startRec, start)
 	if startRec.Code != http.StatusOK || !strings.Contains(startRec.Body.String(), "ABCD-1234") {
 		t.Fatalf("device %d %s", startRec.Code, startRec.Body.String())
 	}
 	poll := httptest.NewRequest(http.MethodPost, "/api/providers/ghe-copilot/oauth/poll", strings.NewReader(`{}`))
+	poll.Host = "127.0.0.1"
 	pollRec := httptest.NewRecorder()
 	server.Handler().ServeHTTP(pollRec, poll)
 	if pollRec.Code != http.StatusOK || !strings.Contains(pollRec.Body.String(), `"saved":true`) {

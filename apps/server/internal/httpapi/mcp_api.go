@@ -180,7 +180,7 @@ func (s *Server) mcpLocal(w http.ResponseWriter, r *http.Request, id any, name s
 			routeplan.StrategyQuotaShare, routeplan.StrategyP2C, routeplan.StrategyRandom,
 			routeplan.StrategyStrictRandom, routeplan.StrategyContext, routeplan.StrategyContextRelay,
 			routeplan.StrategyCache, routeplan.StrategyLKGP, routeplan.StrategyLatency,
-			routeplan.StrategyFusion, routeplan.StrategyPipeline, routeplan.StrategyJev,
+			routeplan.StrategyFusion, routeplan.StrategyPipeline, routeplan.StrategyJev, routeplan.StrategyJudge,
 		}, "\n")
 	}
 	if err != nil {

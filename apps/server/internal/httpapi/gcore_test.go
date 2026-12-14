@@ -24,6 +24,7 @@ func TestGcoreTestConnectionRequiresHost(t *testing.T) {
 	defer db.Close()
 	server := New(db, "", "127.0.0.1:8787", dir)
 	req := httptest.NewRequest(http.MethodPost, "/api/providers/gcore/test", strings.NewReader(`{}`))
+	req.Host = "127.0.0.1"
 	rec := httptest.NewRecorder()
 	server.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Gcore console") {
@@ -32,6 +33,7 @@ func TestGcoreTestConnectionRequiresHost(t *testing.T) {
 
 	template := "https://model-<deployment>-<project>-<account>.ai.gcore.dev/v1"
 	req = httptest.NewRequest(http.MethodPost, "/api/providers/gcore/test", strings.NewReader(`{"baseUrl":"`+template+`"}`))
+	req.Host = "127.0.0.1"
 	rec = httptest.NewRecorder()
 	server.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "does not ship a default host") {

@@ -220,13 +220,17 @@ type zcodeClient struct {
 
 func startZcode(ctx context.Context, cwd string) (*zcodeClient, error) {
 	command, args := zcodeCommand()
-	if _, found := lookPath(command); !found {
+	resolved, found := lookPath(command)
+	if !found {
 		_, err := missingBinary("zcode",
 			"Install ZCode from https://zcode.z.ai (its runtime in ~/.zcode/server is used when present), or set ZCODE_BIN.",
 			"Then sign in inside ZCode with the GLM Coding Plan.")
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, command, args...)
+	if err := PermitLocalCLI(ctx, resolved); err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, resolved, args...)
 	cmd.Dir = cwd
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

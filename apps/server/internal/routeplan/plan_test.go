@@ -124,7 +124,7 @@ func TestAddedStrategies(t *testing.T) {
 	if _, err := NormalizeStrategy(StrategyP2C); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{StrategyFusion, StrategyPipeline, StrategyJev} {
+	for _, name := range []string{StrategyFusion, StrategyPipeline, StrategyJev, StrategyJudge} {
 		if got, err := NormalizeStrategy(name); err != nil || got != name {
 			t.Fatalf("NormalizeStrategy(%s) = %s err=%v", name, got, err)
 		}

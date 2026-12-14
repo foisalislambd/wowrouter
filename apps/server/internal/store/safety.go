@@ -39,6 +39,13 @@ type SafetySettings struct {
 	ShellEnabled       bool     `json:"shellEnabled"`
 	ShellAllowBinaries []string `json:"shellAllowBinaries"`
 
+	// Local CLI executors (Auggie, Codex app-server, Devin CLI, ZCode)
+	// spawn a binary on a chat request. Off by default. A chat call may
+	// launch a binary only when this is on and the resolved path is on
+	// LocalCLIAllowBinaries, or on the shell allow-list while shell is on.
+	LocalCLIEnabled       bool     `json:"localCliEnabled"`
+	LocalCLIAllowBinaries []string `json:"localCliAllowBinaries"`
+
 	// Radar / leaderboard / gamification. Stats are computed locally from
 	// usage. Sharing off the machine is a separate opt-in and posts only
 	// to RadarShareURL.
@@ -50,11 +57,12 @@ type SafetySettings struct {
 // DefaultSafetySettings returns every feature off, bound to localhost.
 func DefaultSafetySettings() SafetySettings {
 	return SafetySettings{
-		MitmBind:           "127.0.0.1",
-		MitmPort:           8899,
-		RelayAllowHosts:    []string{},
-		EnabledPlugins:     []string{},
-		ShellAllowBinaries: []string{},
+		MitmBind:              "127.0.0.1",
+		MitmPort:              8899,
+		RelayAllowHosts:       []string{},
+		EnabledPlugins:        []string{},
+		ShellAllowBinaries:    []string{},
+		LocalCLIAllowBinaries: []string{},
 	}
 }
 
@@ -102,6 +110,20 @@ func (s *Store) SaveSafetySettings(in SafetySettings) (SafetySettings, error) {
 	if out.RadarShareEnabled && out.RadarShareURL == "" {
 		return SafetySettings{}, errString("radarShareUrl is required before radar sharing can be enabled")
 	}
+	for _, bin := range out.LocalCLIAllowBinaries {
+		if !filepath.IsAbs(bin) {
+			return SafetySettings{}, errString("localCliAllowBinaries entries must be absolute paths: " + bin)
+		}
+	}
+	if safetyFeatureOn(out) {
+		locked, err := s.PanelAuthEnabled()
+		if err != nil {
+			return SafetySettings{}, err
+		}
+		if !locked {
+			return SafetySettings{}, errString("set a panel password before enabling shell, plugins, MITM, relay, radar, or local CLI executors")
+		}
+	}
 	raw, err := json.Marshal(out)
 	if err != nil {
 		return SafetySettings{}, err
@@ -126,6 +148,9 @@ func normalizeSafety(in SafetySettings) SafetySettings {
 	in.ShellAllowBinaries = cleanList(in.ShellAllowBinaries, func(v string) string {
 		return filepath.Clean(strings.TrimSpace(v))
 	})
+	in.LocalCLIAllowBinaries = cleanList(in.LocalCLIAllowBinaries, func(v string) string {
+		return filepath.Clean(strings.TrimSpace(v))
+	})
 	in.PluginDir = strings.TrimSpace(in.PluginDir)
 	in.RadarShareURL = strings.TrimSpace(in.RadarShareURL)
 	return in
@@ -143,6 +168,11 @@ func cleanList(in []string, clean func(string) string) []string {
 		out = append(out, v)
 	}
 	return out
+}
+
+func safetyFeatureOn(cfg SafetySettings) bool {
+	return cfg.MitmEnabled || cfg.RelayEnabled || cfg.PluginsEnabled || cfg.ShellEnabled ||
+		cfg.RadarEnabled || cfg.RadarShareEnabled || cfg.LocalCLIEnabled
 }
 
 func validAllowHost(host string) bool {

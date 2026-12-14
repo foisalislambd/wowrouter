@@ -272,6 +272,9 @@ func codexAppChat(ctx context.Context, model, _ string, body []byte) (int, strin
 				"Then run `codex login`.")
 			return status, "", err
 		}
+		if err := PermitLocalCLI(ctx, bin); err != nil {
+			return http.StatusForbidden, "", err
+		}
 		cmd := exec.CommandContext(ctx, bin, "app-server")
 		cmd.Dir = cfg.cwd
 		stdin, err := cmd.StdinPipe()

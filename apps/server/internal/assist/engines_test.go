@@ -2,6 +2,8 @@ package assist
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -109,20 +111,27 @@ func TestOmniglyphNeedsSidecar(t *testing.T) {
 	}
 }
 
+func sha256Hex(body string) string {
+	sum := sha256.Sum256([]byte(body))
+	return hex.EncodeToString(sum[:])
+}
+
 func TestLLMLinguaDownloadProgress(t *testing.T) {
+	configBody := "0123456789"
+	weightBody := strings.Repeat("w", 100)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/models/atjsh/llmlingua-2-js-tinybert-meetingbank", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"siblings": []map[string]any{
-			{"rfilename": "config.json", "size": 10},
-			{"rfilename": "onnx/model.onnx", "size": 100},
+			{"rfilename": "config.json", "size": len(configBody), "lfs": map[string]any{"sha256": sha256Hex(configBody), "size": len(configBody)}},
+			{"rfilename": "onnx/model.onnx", "size": len(weightBody), "lfs": map[string]any{"oid": "sha256:" + sha256Hex(weightBody), "size": len(weightBody)}},
 			{"rfilename": "README.md", "size": 5},
 		}})
 	})
 	mux.HandleFunc("/atjsh/llmlingua-2-js-tinybert-meetingbank/resolve/main/config.json", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte("0123456789"))
+		_, _ = w.Write([]byte(configBody))
 	})
 	mux.HandleFunc("/atjsh/llmlingua-2-js-tinybert-meetingbank/resolve/main/onnx/model.onnx", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(strings.Repeat("w", 100)))
+		_, _ = w.Write([]byte(weightBody))
 	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
@@ -151,6 +160,39 @@ func TestLLMLinguaDownloadProgress(t *testing.T) {
 	}
 	if _, err := c.StartDownload("omniglyph"); err == nil {
 		t.Fatal("omniglyph has no downloadable model")
+	}
+}
+
+func TestLLMLinguaDownloadRejectsBadChecksum(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/models/atjsh/llmlingua-2-js-tinybert-meetingbank", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"siblings": []map[string]any{
+			{"rfilename": "config.json", "size": 4, "lfs": map[string]any{"sha256": strings.Repeat("ab", 32), "size": 4}},
+		}})
+	})
+	mux.HandleFunc("/atjsh/llmlingua-2-js-tinybert-meetingbank/resolve/main/config.json", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("nope"))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	c := &Compressor{
+		DataDir: t.TempDir(),
+		Env:     func(name string) string { return map[string]string{"WOWROUTER_LLMLINGUA_MODEL_URL": server.URL}[name] },
+	}
+	if _, err := c.StartDownload("llmlingua"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var state *DownloadState
+	for time.Now().Before(deadline) {
+		state = c.Download("llmlingua")
+		if state.State == "error" || state.State == "done" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if state == nil || state.State != "error" || !strings.Contains(state.Error, "checksum mismatch") {
+		t.Fatalf("state=%+v", state)
 	}
 }
 

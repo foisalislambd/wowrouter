@@ -5,12 +5,13 @@ import { ModelPicker } from "@/components/model-picker";
 import { deleteFallback, listActiveModels, listFallbacks, saveFallback, type FallbackChain, type Model, type StrategyConfig } from "@/lib/api";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
-const multiModel = new Set(["fusion", "pipeline", "jev"]);
+const multiModel = new Set(["fusion", "pipeline", "jev", "judge"]);
 
 const strategies = [
   { id: "fusion", label: "Fusion — merge answers", detail: "Send the request to every model in parallel, then a synthesizer model merges the answers into one reply. Costs one call per model plus the synthesizer." },
-  { id: "pipeline", label: "Pipeline — chain steps", detail: "Run the models in order. Each step receives the previous step's output, shaped by its prompt template." },
-  { id: "jev", label: "Jev — judge picks best", detail: "Run every model in parallel, a judge model scores the answers, and the best one is returned. Scores are logged in Activity." },
+  { id: "pipeline", label: "Pipeline — chain steps", detail: "Run the models in order. Each step receives the previous step's output, shaped by its prompt template. A step can be another combo (fallback/name). Transient 429/502/503/504 errors on intermediate steps retry when max retries is set." },
+  { id: "jev", label: "Jev — System One chooser", detail: "Ask TypeSafe System One which preference-list models may run. Probability and confidence floors apply, at most four targets are admitted, and attempts follow your list with the winner first. If Jev is unconfigured or unsure, the full preference order is tried. This does not call every model in parallel." },
+  { id: "judge", label: "Judge — score every answer", detail: "Run every model in parallel, a judge model scores the answers, and the best one is returned. Scores are logged in Activity." },
   { id: "priority", label: "Priority", detail: "Try the list from the top. The next model runs only if the earlier one fails." },
   { id: "round-robin", label: "Round robin", detail: "Start at the next model on each call, then continue down the list if that one fails." },
   { id: "weighted", label: "Weighted", detail: "Start on a model more often when its weight is higher, then fall through the rest." },
@@ -87,7 +88,7 @@ export default function FallbackPage() {
       const config: StrategyConfig | undefined = multiModel.has(strategy)
         ? {
             ...(strategy === "fusion" ? { synthesizerModel: synthesizer } : {}),
-            ...(strategy === "jev" ? { judgeModel: judge } : {}),
+            ...(strategy === "judge" ? { judgeModel: judge } : {}),
             ...(strategy === "pipeline" ? { stepTemplates: picked.map((id) => templates[id] ?? "") } : {}),
             timeoutMs: Math.max(1, timeoutSec) * 1000,
             maxParallel: Math.max(1, maxParallel),
@@ -207,8 +208,25 @@ export default function FallbackPage() {
         {strategy === "fusion" && (
           <ModelPicker label="Synthesizer model" hint="Reads every answer and writes the final reply. Streaming clients see this step stream." models={models} value={synthesizer} onChange={setSynthesizer} />
         )}
-        {strategy === "jev" && (
+        {strategy === "judge" && (
           <ModelPicker label="Judge model" hint="Scores each candidate answer; the best one is returned and the scores are logged in Activity." models={models} value={judge} onChange={setJudge} />
+        )}
+        {strategy === "pipeline" && chains.length > 0 && (
+          <label className="block text-sm text-gray-700 dark:text-gray-200">
+            Add a combo step
+            <select
+              className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm dark:border-gray-700 dark:bg-white/5 dark:text-white"
+              value=""
+              onChange={(event) => {
+                if (event.target.value) setPicked((current) => [...current, event.target.value]);
+              }}
+            >
+              <option value="">Choose a saved combo</option>
+              {chains.map((chain) => (
+                <option key={chain.modelId} value={chain.modelId}>{chain.name} ({chain.modelId})</option>
+              ))}
+            </select>
+          </label>
         )}
         {multiModel.has(strategy) && (
           <div className="grid gap-3 sm:grid-cols-2">
@@ -246,13 +264,13 @@ export default function FallbackPage() {
         )}
         <button
           type="submit"
-          disabled={busy || picked.length < 2 || !name.trim() || (strategy === "fusion" && !synthesizer) || (strategy === "jev" && !judge)}
+          disabled={busy || picked.length < 2 || !name.trim() || (strategy === "fusion" && !synthesizer) || (strategy === "judge" && !judge)}
           className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60"
         >
           Save combo
         </button>
         {strategy === "fusion" && !synthesizer && <p className="text-xs text-gray-500">Pick a synthesizer model to save a fusion combo.</p>}
-        {strategy === "jev" && !judge && <p className="text-xs text-gray-500">Pick a judge model to save a jev combo.</p>}
+        {strategy === "judge" && !judge && <p className="text-xs text-gray-500">Pick a judge model to save a judge combo.</p>}
       </form>
       <div className="panel-card overflow-hidden">
         {chains.length === 0 ? (

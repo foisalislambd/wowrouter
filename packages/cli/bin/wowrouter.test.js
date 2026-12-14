@@ -69,5 +69,5 @@ test("every command accepts --json", () => {
 });
 
 test("strategies include the multi-model ones", () => {
-  for (const name of ["fusion", "pipeline", "jev"]) assert.ok(STRATEGIES.includes(name), name);
+  for (const name of ["fusion", "pipeline", "jev", "judge"]) assert.ok(STRATEGIES.includes(name), name);
 });

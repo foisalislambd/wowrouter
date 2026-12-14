@@ -12,7 +12,8 @@ type ComboConfig struct {
 	// SynthesizerModel merges the fusion panel answers. Empty means the
 	// first panel model that answered.
 	SynthesizerModel string `json:"synthesizerModel,omitempty"`
-	// JudgeModel scores the jev candidates. Empty means the first candidate.
+	// JudgeModel scores the judge-strategy candidates. Empty means the first candidate.
+	// The jev strategy does not use it; Jev asks TypeSafe System One.
 	JudgeModel string `json:"judgeModel,omitempty"`
 	// StepTemplates holds one optional prompt template per combo model, in
 	// the same order as Fallback.Models. Pipeline templates may use
@@ -25,8 +26,13 @@ type ComboConfig struct {
 	// The streamed final step is never cut by this timeout.
 	TimeoutMS int `json:"timeoutMs,omitempty"`
 	// MaxParallel caps how many panel/candidate calls run at once.
-	// 0 means all of them (fusion/jev panels are capped at 40 models).
+	// 0 means all of them (fusion/judge panels are capped at 40 models).
 	MaxParallel int `json:"maxParallel,omitempty"`
+	// MaxRetries retries an intermediate pipeline step on 429/502/503/504.
+	// 0 means no retry, matching OmniRoute's pipeline default.
+	MaxRetries int `json:"maxRetries,omitempty"`
+	// RetryDelayMS is the pause between those retries. 0 means 1000ms.
+	RetryDelayMS int `json:"retryDelayMs,omitempty"`
 }
 
 const (
@@ -41,7 +47,7 @@ const (
 func (c ComboConfig) IsZero() bool {
 	if strings.TrimSpace(c.SynthesizerModel) != "" ||
 		strings.TrimSpace(c.JudgeModel) != "" ||
-		c.TimeoutMS != 0 || c.MaxParallel != 0 {
+		c.TimeoutMS != 0 || c.MaxParallel != 0 || c.MaxRetries != 0 || c.RetryDelayMS != 0 {
 		return false
 	}
 	for _, template := range c.StepTemplates {
@@ -58,6 +64,12 @@ func (c ComboConfig) validate() error {
 	}
 	if c.MaxParallel < 0 || c.MaxParallel > MaxPanelModels {
 		return errString("maxParallel must be from 0 to 40")
+	}
+	if c.MaxRetries < 0 || c.MaxRetries > 5 {
+		return errString("maxRetries must be from 0 to 5")
+	}
+	if c.RetryDelayMS < 0 || c.RetryDelayMS > 60000 {
+		return errString("retryDelayMs must be from 0 to 60000")
 	}
 	for _, template := range c.StepTemplates {
 		if len(template) > maxTemplateLen {

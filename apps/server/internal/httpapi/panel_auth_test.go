@@ -121,5 +121,7 @@ func TestQueryModelsUsesRouterKey(t *testing.T) {
 func jsonRequest(method, path, body string) *http.Request {
 	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
+	req.Host = "127.0.0.1"
+	req.RemoteAddr = "127.0.0.1:1234"
 	return req
 }

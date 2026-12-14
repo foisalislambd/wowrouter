@@ -15,9 +15,11 @@ import (
 )
 
 func (s *Server) gates() *resilience.Breaker {
-	if s.breakers == nil {
-		s.breakers = resilience.New()
-	}
+	s.breakersOnce.Do(func() {
+		if s.breakers == nil {
+			s.breakers = resilience.New()
+		}
+	})
 	return s.breakers
 }
 

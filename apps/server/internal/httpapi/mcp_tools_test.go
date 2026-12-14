@@ -31,10 +31,18 @@ func mcpTestServer(t *testing.T) (*Server, string) {
 	return New(db, "", "127.0.0.1:8787", dir), created.Secret
 }
 
-func mcpCall(t *testing.T, server *Server, secret, body string) map[string]any {
+func mcpCall(t *testing.T, server *Server, secret, body string, cookies ...*http.Cookie) map[string]any {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	req.Host = "127.0.0.1"
+	req.RemoteAddr = "127.0.0.1:1234"
 	req.Header.Set("Authorization", "Bearer "+secret)
+	req.Header.Set("Content-Type", "application/json")
+	for _, cookie := range cookies {
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+	}
 	rec := httptest.NewRecorder()
 	server.Handler().ServeHTTP(rec, req)
 	var out map[string]any
@@ -87,17 +95,35 @@ func TestMCPToolListBreadth(t *testing.T) {
 
 func TestMCPToolCalls(t *testing.T) {
 	server, secret := mcpTestServer(t)
+	if err := server.Store.ConfigurePanelAuth(true, "correct horse battery", ""); err != nil {
+		t.Fatal(err)
+	}
+	login := jsonRequest(http.MethodPost, "/api/session", `{"password":"correct horse battery"}`)
+	logged := httptest.NewRecorder()
+	server.Handler().ServeHTTP(logged, login)
+	if logged.Code != http.StatusOK {
+		t.Fatalf("login %d %s", logged.Code, logged.Body.String())
+	}
+	var session *http.Cookie
+	for _, cookie := range logged.Result().Cookies() {
+		if cookie.Name == sessionCookie {
+			session = cookie
+		}
+	}
+	if session == nil {
+		t.Fatal("no session cookie")
+	}
 
 	strategies := mcpTextOf(t, mcpCall(t, server, secret,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"routing_strategies","arguments":{}}}`))
-	for _, want := range []string{"fusion", "pipeline", "jev"} {
+	for _, want := range []string{"fusion", "pipeline", "jev", "judge"} {
 		if !strings.Contains(strategies, want) {
 			t.Errorf("strategies missing %s: %s", want, strategies)
 		}
 	}
 
 	created := mcpTextOf(t, mcpCall(t, server, secret,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"create_key","arguments":{"name":"from-mcp"}}}`))
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"create_key","arguments":{"name":"from-mcp"}}}`, session))
 	if !strings.Contains(created, "secret") {
 		t.Errorf("create_key: %s", created)
 	}
@@ -118,12 +144,12 @@ func TestMCPToolCalls(t *testing.T) {
 		}
 	}
 	combo := mcpTextOf(t, mcpCall(t, server, secret,
-		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"create_combo","arguments":{"name":"trio","models":["openai/gpt-4o-mini","openai/gpt-6-luna"],"strategy":"priority"}}}`))
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"create_combo","arguments":{"name":"trio","models":["openai/gpt-4o-mini","openai/gpt-6-luna"],"strategy":"priority"}}}`, session))
 	if !strings.Contains(combo, "trio") {
 		t.Errorf("create_combo: %s", combo)
 	}
 	updated := mcpTextOf(t, mcpCall(t, server, secret,
-		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"set_combo_strategy","arguments":{"name":"trio","strategy":"round-robin"}}}`))
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"set_combo_strategy","arguments":{"name":"trio","strategy":"round-robin"}}}`, session))
 	if !strings.Contains(updated, "round-robin") {
 		t.Errorf("set_combo_strategy: %s", updated)
 	}

@@ -27,6 +27,10 @@ func writeFakeBinary(t *testing.T, name, script string) string {
 
 const chatBody = `{"messages":[{"role":"system","content":"be brief"},{"role":"user","content":"hi"}]}`
 
+func allowCLI(bin string) context.Context {
+	return WithLocalCLI(context.Background(), LocalCLIPolicy{Enabled: true, Allow: []string{bin}})
+}
+
 func TestAuggieTextPipe(t *testing.T) {
 	bin := writeFakeBinary(t, "auggie", `
 if [ "$1" = "model" ]; then echo "[sonnet4.6] Sonnet"; exit 0; fi
@@ -35,14 +39,14 @@ cat >/dev/null
 echo "auggie-ok"
 `)
 	t.Setenv("AUGGIE_BIN", bin)
-	result, err := Chat(context.Background(), "auggie", "claude-sonnet-4.6", "", []byte(chatBody))
+	result, err := Chat(allowCLI(bin), "auggie", "claude-sonnet-4.6", "", []byte(chatBody))
 	if err != nil || result.Text != "auggie-ok" || result.Status != 200 {
 		t.Fatalf("result %+v err %v", result, err)
 	}
-	if _, err := Chat(context.Background(), "auggie", "-evil", "", []byte(chatBody)); err == nil {
+	if _, err := Chat(allowCLI(bin), "auggie", "-evil", "", []byte(chatBody)); err == nil {
 		t.Fatal("flag-smuggling model accepted")
 	}
-	if _, err := Chat(context.Background(), "auggie", "no-such-model", "", []byte(chatBody)); err == nil ||
+	if _, err := Chat(allowCLI(bin), "auggie", "no-such-model", "", []byte(chatBody)); err == nil ||
 		!strings.Contains(err.Error(), "unknown Auggie model") {
 		t.Fatalf("unknown model err %v", err)
 	}
@@ -51,12 +55,12 @@ echo "auggie-ok"
 func TestAuggieQuotaAndMissing(t *testing.T) {
 	bin := writeFakeBinary(t, "auggie", `cat >/dev/null; echo "You have run out of usage for this month"`)
 	t.Setenv("AUGGIE_BIN", bin)
-	result, err := Chat(context.Background(), "auggie", "sonnet4.6", "", []byte(chatBody))
+	result, err := Chat(allowCLI(bin), "auggie", "sonnet4.6", "", []byte(chatBody))
 	if err == nil || result.Status != http.StatusTooManyRequests {
 		t.Fatalf("quota result %+v err %v", result, err)
 	}
 	t.Setenv("AUGGIE_BIN", filepath.Join(t.TempDir(), "absent"))
-	result, err = Chat(context.Background(), "auggie", "sonnet4.6", "", []byte(chatBody))
+	result, err = Chat(allowCLI(bin), "auggie", "sonnet4.6", "", []byte(chatBody))
 	if err == nil || result.Status != http.StatusServiceUnavailable ||
 		!strings.Contains(err.Error(), "auggie login") {
 		t.Fatalf("missing result %+v err %v", result, err)
@@ -83,7 +87,7 @@ done
 func TestDevinACP(t *testing.T) {
 	bin := writeFakeBinary(t, "devin", devinFake)
 	t.Setenv("CLI_DEVIN_BIN", bin)
-	result, err := Chat(context.Background(), "devin-cli", "swe-1-7", "key-123", []byte(chatBody))
+	result, err := Chat(allowCLI(bin), "devin-cli", "swe-1-7", "key-123", []byte(chatBody))
 	if err != nil || result.Text != "devin-ok" {
 		t.Fatalf("result %+v err %v", result, err)
 	}
@@ -93,7 +97,7 @@ func TestDevinAgenticNeedsIsolatedHome(t *testing.T) {
 	bin := writeFakeBinary(t, "devin", devinFake)
 	t.Setenv("CLI_DEVIN_AGENTIC_BIN", bin)
 	t.Setenv("DEVIN_AGENTIC_HOME", "")
-	result, err := Chat(context.Background(), "devin-cli-agentic", "swe-1-7", "", []byte(chatBody))
+	result, err := Chat(allowCLI(bin), "devin-cli-agentic", "swe-1-7", "", []byte(chatBody))
 	if err == nil || result.Status != http.StatusServiceUnavailable ||
 		!strings.Contains(err.Error(), "DEVIN_AGENTIC_HOME") {
 		t.Fatalf("unconfigured result %+v err %v", result, err)
@@ -103,7 +107,7 @@ func TestDevinAgenticNeedsIsolatedHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DEVIN_AGENTIC_HOME", home)
-	result, err = Chat(context.Background(), "devin-cli-agentic", "swe-1-7", "", []byte(chatBody))
+	result, err = Chat(allowCLI(bin), "devin-cli-agentic", "swe-1-7", "", []byte(chatBody))
 	if err != nil || result.Text != "devin-ok" {
 		t.Fatalf("agentic result %+v err %v", result, err)
 	}
@@ -134,7 +138,7 @@ func TestCodexAppServerStdio(t *testing.T) {
 	t.Setenv("CODEX_BIN", bin)
 	t.Setenv("WOWROUTER_CODEX_APPSERVER_WS", "")
 	t.Setenv("OMNIROUTE_CODEX_APPSERVER_WS", "")
-	result, err := Chat(context.Background(), "codex-app-server", "gpt-5.5", "", []byte(chatBody))
+	result, err := Chat(allowCLI(bin), "codex-app-server", "gpt-5.5", "", []byte(chatBody))
 	if err != nil || result.Text != "codex-ok" {
 		t.Fatalf("result %+v err %v", result, err)
 	}
@@ -222,11 +226,11 @@ while True:
 	t.Setenv("ZCODE_BIN", bin)
 	t.Setenv("ZCODE_SERVER_RUNTIME_ROOT", t.TempDir())
 	t.Setenv("ZCODE_ARGS", `[]`)
-	result, err := Chat(context.Background(), "zcode", "glm-5.2", "", []byte(chatBody))
+	result, err := Chat(allowCLI(bin), "zcode", "glm-5.2", "", []byte(chatBody))
 	if err != nil || result.Text != "zcode-ok" {
 		t.Fatalf("result %+v err %v", result, err)
 	}
-	if _, err := Chat(context.Background(), "zcode", "glm-9", "", []byte(chatBody)); err == nil {
+	if _, err := Chat(allowCLI(bin), "zcode", "glm-9", "", []byte(chatBody)); err == nil {
 		t.Fatal("unknown zcode model accepted")
 	}
 }

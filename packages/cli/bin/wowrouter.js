@@ -19,7 +19,7 @@ const STRATEGIES = [
   "least-used", "fill-first", "headroom", "reset-window", "reset-aware",
   "expiry-first", "quota-weighted", "quota-share", "p2c", "random",
   "strict-random", "context-optimized", "context-relay", "cache-optimized",
-  "lkgp", "latency", "fusion", "pipeline", "jev",
+  "lkgp", "latency", "fusion", "pipeline", "jev", "judge",
 ];
 
 const VALUE_FLAGS = {

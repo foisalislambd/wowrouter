@@ -16,7 +16,8 @@ import (
 )
 
 // Multi-model combo strategies: fusion (parallel panel + synthesizer),
-// pipeline (sequential chain with per-step templates), and jev (parallel
+// pipeline (sequential chain with per-step templates and combo-refs), jev
+// (System One chooser, then preference-ordered attempts), and judge (parallel
 // candidates scored by a judge, best answer wins). Buffered sub-calls run
 // through the same dispatchChat path as a normal call, so the circuit
 // breaker, model lockout, quota notes, account touching, Activity logging,
@@ -252,6 +253,10 @@ func capturedUsage(payload []byte) (prompt, completion int) {
 
 // proxyMultiModel runs a fusion, pipeline, or jev combo.
 func (s *Server) proxyMultiModel(w http.ResponseWriter, r *http.Request, source, keyID string, plan store.Plan, body []byte, started time.Time) {
+	if plan.Strategy == routeplan.StrategyPipeline {
+		s.runPipeline(w, r, source, keyID, plan, body, started)
+		return
+	}
 	routes, err := s.firstAccountRoutes(plan.Routes)
 	if err != nil {
 		s.failChat(w, source, keyID, plan.Asked, http.StatusInternalServerError, "server_error", "internal_error", err.Error(), started)
@@ -279,6 +284,8 @@ func (s *Server) proxyMultiModel(w http.ResponseWriter, r *http.Request, source,
 		s.runPipeline(w, r, source, keyID, plan, body, started)
 	case routeplan.StrategyJev:
 		s.runJev(w, r, source, keyID, plan, body, started)
+	case routeplan.StrategyJudge:
+		s.runJudge(w, r, source, keyID, plan, body, started)
 	default:
 		s.failChat(w, source, keyID, plan.Asked, http.StatusBadRequest, "invalid_request_error", "unknown_strategy", "Unknown combo strategy "+plan.Strategy+".", started)
 	}
@@ -533,43 +540,195 @@ Now write the final answer to the user's original request.`, len(answers), panel
 // --- pipeline ---
 
 func (s *Server) runPipeline(w http.ResponseWriter, r *http.Request, source, keyID string, plan store.Plan, body []byte, started time.Time) {
-	routes := plan.Routes
+	ctx, err := pushCombo(r.Context(), plan.Asked)
+	if err != nil {
+		s.failChat(w, source, keyID, plan.Asked, http.StatusBadRequest, "invalid_request_error", "combo_cycle", err.Error(), started)
+		return
+	}
+	r = r.WithContext(ctx)
+	hops := plan.Pipeline
+	if len(hops) == 0 {
+		for i, route := range plan.Routes {
+			template := ""
+			if i < len(plan.Config.StepTemplates) {
+				template = plan.Config.StepTemplates[i]
+			}
+			hops = append(hops, store.PipelineHop{Route: route, Template: template, Model: true})
+		}
+	}
+	if len(hops) == 0 {
+		s.failChat(w, source, keyID, plan.Asked, http.StatusBadRequest, "invalid_request_error", "invalid_body", "Pipeline combo has no steps.", started)
+		return
+	}
 	input := lastUserText(body)
 	previous := ""
-	for i, route := range routes {
-		template := ""
-		if i < len(plan.Config.StepTemplates) {
-			template = plan.Config.StepTemplates[i]
+	for i, hop := range hops {
+		stepBody := pipelineStepBody(body, hop.Template, input, previous, i == 0)
+		label := hop.ComboRef
+		if hop.Model {
+			label = hop.Route.Model.ID
 		}
-		stepBody := pipelineStepBody(body, template, input, previous, i == 0)
-		note := fmt.Sprintf("pipeline step %d/%d → %s (parent %s)", i+1, len(routes), route.Model.ID, plan.Asked)
-		if i == len(routes)-1 {
-			// Final step keeps the client's stream flag and tools.
-			s.dispatchFinal(w, r, source, keyID, route, stepBody, started, note)
+		note := fmt.Sprintf("pipeline step %d/%d → %s (parent %s)", i+1, len(hops), label, plan.Asked)
+		final := i == len(hops)-1
+		if final {
+			s.runPipelineHop(w, r, source, keyID, plan, hop, stepBody, started, note, true)
 			return
 		}
-		ctx := withSubcallNote(r.Context(), note)
-		cancel := context.CancelFunc(func() {})
-		if plan.Config.TimeoutMS > 0 {
-			ctx, cancel = context.WithTimeout(ctx, time.Duration(plan.Config.TimeoutMS)*time.Millisecond)
-		}
-		result := s.runCapturedRoute(ctx, r, source, keyID, route, stripTools(stepBody), started)
-		cancel()
-		if !result.ok() {
-			status := result.Status
+		text, status, ok := s.runPipelineHop(w, r, source, keyID, plan, hop, stripTools(stepBody), started, note, false)
+		if !ok {
 			if status < 400 || status > 599 {
 				status = http.StatusBadGateway
 			}
-			reason := result.Err
-			if reason == "" {
-				reason = "failed"
-			}
 			s.failChat(w, source, keyID, plan.Asked, status, "server_error", "upstream_error",
-				fmt.Sprintf("Pipeline step %d (%s) failed: %s", i+1, route.Model.ID, reason), started)
+				fmt.Sprintf("Pipeline step %d (%s) failed", i+1, label), started)
 			return
 		}
-		previous = result.Text
+		previous = text
 	}
+}
+
+func pipelineRetryDelay(plan store.Plan) time.Duration {
+	if plan.Config.RetryDelayMS > 0 {
+		return time.Duration(plan.Config.RetryDelayMS) * time.Millisecond
+	}
+	return time.Second
+}
+
+func transientPipelineStatus(status int) bool {
+	switch status {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
+// runPipelineHop runs one step. final writes to w and returns ok=true after
+// dispatch. Intermediate steps return captured text and retry 429/502/503/504.
+func (s *Server) runPipelineHop(w http.ResponseWriter, r *http.Request, source, keyID string, plan store.Plan, hop store.PipelineHop, body []byte, started time.Time, note string, final bool) (text string, status int, ok bool) {
+	attempts := 1
+	if !final && plan.Config.MaxRetries > 0 {
+		attempts += plan.Config.MaxRetries
+	}
+	var last capturedResult
+	for attempt := 0; attempt < attempts; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(pipelineRetryDelay(plan))
+			select {
+			case <-r.Context().Done():
+				timer.Stop()
+				return "", http.StatusGatewayTimeout, false
+			case <-timer.C:
+			}
+		}
+		if hop.ComboRef != "" {
+			if final {
+				s.execComboRef(w, r, source, keyID, hop.ComboRef, body, started, note, true)
+				return "", http.StatusOK, true
+			}
+			last = s.execComboRef(w, r, source, keyID, hop.ComboRef, body, started, note, false)
+		} else if final {
+			routes, err := s.firstAccountRoutes([]store.Route{hop.Route})
+			route := hop.Route
+			if err == nil && len(routes) == 1 {
+				route = routes[0]
+			}
+			s.dispatchFinal(w, r, source, keyID, route, body, started, note)
+			return "", http.StatusOK, true
+		} else {
+			ctx := withSubcallNote(r.Context(), note)
+			cancel := context.CancelFunc(func() {})
+			if plan.Config.TimeoutMS > 0 {
+				ctx, cancel = context.WithTimeout(ctx, time.Duration(plan.Config.TimeoutMS)*time.Millisecond)
+			}
+			routes, err := s.firstAccountRoutes([]store.Route{hop.Route})
+			route := hop.Route
+			if err == nil && len(routes) == 1 {
+				route = routes[0]
+			}
+			last = s.runCapturedRoute(ctx, r, source, keyID, route, body, started)
+			cancel()
+		}
+		if last.ok() || final || !transientPipelineStatus(last.Status) {
+			break
+		}
+	}
+	if !last.ok() {
+		return "", last.Status, false
+	}
+	return last.Text, last.Status, true
+}
+
+type comboStackKey struct{}
+
+func pushCombo(ctx context.Context, id string) (context.Context, error) {
+	stack, _ := ctx.Value(comboStackKey{}).([]string)
+	if len(stack) >= 4 {
+		return ctx, fmt.Errorf("combo nesting is deeper than 4")
+	}
+	for _, item := range stack {
+		if item == id {
+			return ctx, fmt.Errorf("combo cycle through %s", id)
+		}
+	}
+	next := append(append([]string{}, stack...), id)
+	return context.WithValue(ctx, comboStackKey{}, next), nil
+}
+
+// execComboRef runs one nested combo as a pipeline step. final streams to w.
+// Otherwise the assistant text is captured.
+func (s *Server) execComboRef(w http.ResponseWriter, r *http.Request, source, keyID, ref string, body []byte, started time.Time, note string, final bool) capturedResult {
+	child, err := s.Store.ResolvePlan(ref)
+	if err != nil {
+		return capturedResult{Status: http.StatusBadRequest, Err: err.Error()}
+	}
+	ctx := withSubcallNote(r.Context(), note+" combo-ref "+ref)
+	childReq := r.WithContext(ctx)
+	if final {
+		if routeplan.IsMultiModel(child.Strategy) {
+			s.proxyMultiModel(w, childReq, source, keyID, child, body, started)
+			return capturedResult{Status: http.StatusOK, Text: "streamed"}
+		}
+		routes, err := s.expandRoutes(child.Routes)
+		if err != nil || len(routes) == 0 {
+			s.failChat(w, source, keyID, ref, http.StatusBadGateway, "server_error", "upstream_error", "combo-ref "+ref+" has no models", started)
+			return capturedResult{Status: http.StatusBadGateway, Err: "empty combo-ref"}
+		}
+		if len(routes) == 1 {
+			s.dispatchFinal(w, childReq, source, keyID, routes[0], body, started, note)
+			return capturedResult{Status: http.StatusOK, Text: "streamed"}
+		}
+		s.tryChatRoutes(w, childReq, source, keyID, routes, body, started)
+		return capturedResult{Status: http.StatusOK, Text: "streamed"}
+	}
+	rec := newCapture()
+	if routeplan.IsMultiModel(child.Strategy) {
+		s.proxyMultiModel(rec, childReq, source, keyID, child, body, started)
+	} else {
+		routes, err := s.expandRoutes(child.Routes)
+		if err != nil || len(routes) == 0 {
+			return capturedResult{Status: http.StatusBadGateway, Err: "combo-ref " + ref + " has no models"}
+		}
+		if len(routes) == 1 {
+			return s.runCapturedRoute(ctx, r, source, keyID, routes[0], body, started)
+		}
+		s.tryChatRoutes(rec, childReq, source, keyID, routes, body, started)
+	}
+	result := capturedResult{Status: rec.Code, Payload: rec.buf.Bytes()}
+	if result.Status == 0 {
+		result.Status = http.StatusOK
+	}
+	result.Text = extractCapturedText(result.Payload)
+	if result.Status >= 400 || strings.TrimSpace(result.Text) == "" {
+		if result.Status < 400 {
+			result.Status = http.StatusBadGateway
+		}
+		result.Err = upstreamErrorMessage(result.Payload)
+		if result.Err == "" {
+			result.Err = "combo-ref returned no text"
+		}
+	}
+	return result
 }
 
 // pipelineStepBody builds one step's request. Step 1 keeps the client's
@@ -612,11 +771,11 @@ type jevScore struct {
 	Score float64 `json:"score"`
 }
 
-func (s *Server) runJev(w http.ResponseWriter, r *http.Request, source, keyID string, plan store.Plan, body []byte, started time.Time) {
+func (s *Server) runJudge(w http.ResponseWriter, r *http.Request, source, keyID string, plan store.Plan, body []byte, started time.Time) {
 	routes := plan.Routes
 	if len(routes) > store.MaxPanelModels {
 		s.failChat(w, source, keyID, plan.Asked, http.StatusBadRequest, "invalid_request_error", "panel_too_large",
-			fmt.Sprintf("Jev candidate list too large (%d models, max %d) — reduce the combo's models.", len(routes), store.MaxPanelModels), started)
+			fmt.Sprintf("Judge candidate list too large (%d models, max %d) — reduce the combo's models.", len(routes), store.MaxPanelModels), started)
 		return
 	}
 	if toolBearing(body) {
@@ -625,7 +784,7 @@ func (s *Server) runJev(w http.ResponseWriter, r *http.Request, source, keyID st
 			route = *plan.Judge
 		}
 		s.dispatchFinal(w, r, source, keyID, route, body, started,
-			fmt.Sprintf("jev tool request → %s (parent %s)", route.Model.ID, plan.Asked))
+			fmt.Sprintf("judge tool request → %s (parent %s)", route.Model.ID, plan.Asked))
 		return
 	}
 	results := s.collectParallel(r, source, keyID, plan, routes, stripTools(body), started, "candidate")
@@ -637,7 +796,7 @@ func (s *Server) runJev(w http.ResponseWriter, r *http.Request, source, keyID st
 	}
 	if len(candidates) == 0 {
 		detail := failuresDetail(results)
-		message := "All jev candidate models failed"
+		message := "All judge candidate models failed"
 		if detail != "" {
 			message += ": " + detail
 		}
@@ -656,7 +815,7 @@ func (s *Server) runJev(w http.ResponseWriter, r *http.Request, source, keyID st
 	judgeBody := replaceMessages(body, []map[string]any{
 		{"role": "user", "content": jevJudgePrompt(lastUserText(body), candidates)},
 	})
-	ctx := withSubcallNote(r.Context(), fmt.Sprintf("jev judge → %s (parent %s)", judgeRoute.Model.ID, plan.Asked))
+	ctx := withSubcallNote(r.Context(), fmt.Sprintf("judge → %s (parent %s)", judgeRoute.Model.ID, plan.Asked))
 	cancel := context.CancelFunc(func() {})
 	if plan.Config.TimeoutMS > 0 {
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(plan.Config.TimeoutMS)*time.Millisecond)
@@ -690,7 +849,7 @@ func (s *Server) runJev(w http.ResponseWriter, r *http.Request, source, keyID st
 	winner := candidates[best]
 	stampDecision(w, r, winner.Route, winner.PromptTokens, winner.CompletionTokens)
 	emitCaptured(w, r, source, winner, body, map[string]any{
-		"wowrouter": map[string]any{"strategy": "jev", "scores": scores},
+		"wowrouter": map[string]any{"strategy": "judge", "scores": scores},
 	})
 }
 

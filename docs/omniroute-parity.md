@@ -44,9 +44,9 @@ WowRouter groups the pages so the sidebar stays short. A row that says "section 
 | `/dashboard/compression/live` | `/activity` | A compressed call is still a normal activity row |
 | `/dashboard/cli-code` | `/clients` | Copy-paste and confirmed config writes |
 | `/dashboard/cli-code/[id]` | `/clients` | One client card |
-| `/dashboard/cli-agents` | `/agents` | A note only. The shell is not launched |
-| `/dashboard/cli-agents/[id]` | `/agents` | Same note |
-| `/dashboard/acp-agents` | `/agents` kind `acp` | Record only. Private ACP sockets are not implemented |
+| `/dashboard/cli-agents` | `/agents` | Notes, plus local CLI executors (Auggie, Codex app-server, Devin CLI, ZCode). Those executors stay off until Settings enables local CLI executors and allow-lists the binary. They are not the shell gate. |
+| `/dashboard/cli-agents/[id]` | `/agents` | Same |
+| `/dashboard/acp-agents` | `/agents` kind `acp` | Devin CLI agentic mode speaks ACP over stdio to the local `devin` binary. It uses the local CLI executor gate (off by default), not an open ACP socket. |
 | `/dashboard/cloud-agents` | `/agents` and providers Jules, Devin, Codex Cloud | A chat call opens a session when that provider is on |
 | `/dashboard/conductor` | `/routing` | Combo order is the conductor. It does not spawn processes |
 | `/dashboard/orchestration` | `/routing` | Same |
@@ -176,20 +176,21 @@ The catalog also includes the OpenAI-compatible providers that were in OmniRoute
 
 ## Multi-model strategies, compression, MCP, and CLI
 
-- **Fusion** runs every combo model in parallel and a configurable synthesizer merges the answers. **Pipeline** chains models with per-step prompt templates (`{{prompt}}`, `{{previous}}`). **Jev/judge** runs candidates in parallel, a judge scores them, and the best answer is returned (scores in Activity, optionally in response metadata). Streaming clients see the final step stream. Circuit breaker, model lockout, quota, per-key budget, and cost tracking apply to every sub-call, and each sub-call is logged in Activity under the parent. Configure them in Routing, the CLI `strategies` command, or MCP combo tools.
+- **Fusion** runs every combo model in parallel and a configurable synthesizer merges the answers. **Pipeline** chains steps with per-step prompt templates (`{{input}}`, `{{previous}}`). A step may be another combo (`fallback/name`, a combo-ref). Intermediate steps retry HTTP 429/502/503/504 up to `maxRetries` (default 0, same as OmniRoute) with `retryDelayMs` (default 1000 when retries are on). **Jev** asks TypeSafe System One (the `typesafe` provider key) which preference-list models may run: probability floor 0.15, confidence floor 0.65, at most 4 admitted targets, winner first and the rest in the user's order, then sequential attempts. Low confidence or no Jev key falls open to the full preference list. **Judge** is the separate parallel mode: every candidate runs, a judge scores them, and the best answer is returned. Streaming clients see the final step stream. Circuit breaker, model lockout, quota, per-key budget, and cost tracking apply to every sub-call, and each sub-call is logged in Activity under the parent. Configure them in Routing, the CLI `strategies` command, or MCP combo tools.
 - **Compression**: `llmlingua` (sidecar via `WOWROUTER_LLMLINGUA_URL`, or on-demand weight download with panel progress; labelled heuristic fallback until a sidecar runs the weights), `omniglyph` (sidecar via `WOWROUTER_OMNIGLYPH_URL`; setup error without one, never a text-only fake), and `headroom` (sidecar `POST /v1/compress`, default port 8788, `WOWROUTER_HEADROOM_URL`; local tabular compaction fallback). Weights are never bundled in the npm package or default Docker image.
-- **MCP** covers provider CRUD, key management, combo/strategy management, activity search/export, webhooks, cache, quota, settings, compression, and health. Mutating tools need a panel session when the panel password is on.
+- **MCP** covers provider CRUD, key management, combo/strategy management, activity search/export, webhooks, cache, quota, settings, compression, and health. Mutating tools require a panel password, a signed-in session, and a localhost Host (DNS-rebinding names and foreign Origins are rejected).
 - **CLI** (`wowrouter` and the legacy `airoute` alias) covers providers, keys, combos, strategies, activity, webhooks, cache, quota, settings, and compression, with `--json` on every command.
 
 ## Safety-gated features
 
-These exist but are **off by default**, enabled only from Settings with a clear warning, localhost-bound unless the user changes the bind address, and protected by the panel password when that is on:
+These exist but are **off by default**. Turning any of them on requires a panel password first. State-changing `/api` and `/mcp` requests are accepted only from a literal loopback Host (`localhost`, `127.0.0.1`, `::1`); a DNS-rebinding name, a decimal IP, or a foreign Origin/Referer is rejected. The public `/v1` gateway is unchanged and still uses the router key.
 
 1. **MITM/TLS interception + traffic capture** (`/api/safety/mitm/*`): local CA with per-OS install/uninstall instructions; captured traffic lands in Activity. No TPROXY/hosts-spoof mode and no WebSocket upgrade through the MITM proxy.
 2. **Embedded service reverse proxy + 1Proxy relay** (`/providers/services`, `/api/safety/relay?url=`): allow-listed hosts only, never an open proxy; buffered responses.
 3. **Plugins**: only a user-chosen local folder, manifest and permissions shown, explicit enable per plugin, external process with timeout and output caps.
-4. **Shell launch** for CLI/ACP/conductor agents: only allow-listed absolute binary paths, exact command shown and confirmed before the first run, no shell interpretation.
-5. **Radar/leaderboard/gamification**: computed locally from stored usage; sharing is a separate opt-in to a user-configured URL, with no default destination.
+4. **Shell launch** for CLI/ACP/conductor agents: only allow-listed absolute binary paths, no shell interpretation. Preview returns a server-issued one-time token bound to that exact command. A client-supplied `confirmed` flag does not run anything.
+5. **Local CLI executors** (Auggie, Codex app-server, Devin CLI including ACP, ZCode): off by default (`localCliEnabled`). A chat request may spawn the binary only when the setting is on and the absolute path is on `localCliAllowBinaries`, or on the shell allow-list while shell launch is on. This is separate from the shell-run API.
+6. **Radar/leaderboard/gamification**: computed locally from stored usage; sharing is a separate opt-in to a user-configured URL, with no default destination.
 
 ## Honest limits
 

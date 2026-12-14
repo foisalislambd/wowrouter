@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -40,9 +41,14 @@ type Server struct {
 	rpmMu         sync.Mutex
 	rpmHits       map[string][]time.Time
 	breakers      *resilience.Breaker
+	breakersOnce  sync.Once
 	safetyMu      sync.Mutex
 	safetyProxy   *safety.Proxy
 	safetyCA      *safety.CA
+	confirmMu     sync.Mutex
+	shellGrants   map[string]shellGrant
+	// jevAsk overrides the TypeSafe System One call. Tests set it; production leaves it nil.
+	jevAsk func(ctx context.Context, state string, criteria map[string]string) (*jevChoiceAnswer, bool)
 }
 
 // Store is the persistence surface the HTTP layer needs.
@@ -57,6 +63,7 @@ func New(db *store.Store, webDir, addr, dataDir string) *Server {
 		DataDir:       dataDir,
 		loginAttempts: map[string][]time.Time{},
 		started:       time.Now(),
+		breakers:      resilience.New(),
 	}
 	if guards, err := db.Guards(); err == nil {
 		_ = server.applyUpstreamProxy(guards.UpstreamProxy)
@@ -345,7 +352,7 @@ func (s *Server) testProvider(w http.ResponseWriter, r *http.Request) {
 			prompt = strings.TrimSpace(*body.Prompt)
 		}
 		chatBody, _ := json.Marshal(map[string]any{"messages": []map[string]string{{"role": "user", "content": prompt}}})
-		result, err := exec.Chat(r.Context(), slug, upstream, apiKey, chatBody)
+		result, err := exec.Chat(s.withLocalCLI(r.Context()), slug, upstream, apiKey, chatBody)
 		if result.UpdatedSecret != "" && body.AccountID != nil && strings.TrimSpace(*body.AccountID) != "" {
 			updated := result.UpdatedSecret
 			_, _ = s.Store.UpdateAccount(slug, strings.TrimSpace(*body.AccountID), store.AccountInput{APIKey: &updated})
