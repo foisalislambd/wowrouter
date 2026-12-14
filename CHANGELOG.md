@@ -2,7 +2,9 @@
 
 Versions follow the `version` field in the root `package.json`. Releases are published from `main`.
 
-## Unreleased
+## 1.9.0
+
+OmniRoute parity: fusion, pipeline, jev, and judge routing, the previously-off providers, compression, and the broader CLI and MCP surface. Panel mutations stay on localhost, dangerous features need a panel password, shell runs use a one-time token, and local CLI executors stay off until they are allow-listed.
 
 - OmniRoute parity: the 44 previously-off providers now have executors — web-login (cookie/token paste, guided steps, Test connection), local CLI/app (Auggie, Codex app-server, Devin CLI/agentic, ZCode, Zed keychain import), QwenWork Enterprise, and media generation (RenderHour image/video, Adobe Firefly image). Fixture-tested against OmniRoute's request shapes; no live-account verification yet. Web-login providers may violate those sites' terms.
 - Missing catalog providers added: baidu and qianfan (split from the duplicated baidu-qianfan audit row), apito, teamorouter, lightning-ai, uncensored-chat.
