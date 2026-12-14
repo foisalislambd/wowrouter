@@ -18,7 +18,7 @@ export function PanelHeader() {
 
   return (
     <header className="panel-topbar sticky top-0 z-30 w-full">
-      <div className="mx-auto flex h-full w-full max-w-6xl items-center gap-3 px-4 sm:px-6">
+      <div className="flex h-full w-full items-center gap-3 px-3 sm:px-5">
         <button
           type="button"
           onClick={toggleMobileSidebar}
