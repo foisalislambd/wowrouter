@@ -18,17 +18,15 @@ import {
 } from "@/lib/api";
 import { useEffect, useState, type FormEvent } from "react";
 
-const field =
-  "mt-1 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white";
-const area =
-  "mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-mono text-xs outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white";
-const button = "rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60";
-const ghost =
-  "rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5";
-const card = "panel-card panel-card-body mb-4 space-y-3";
-const heading = "text-sm font-semibold text-gray-900 dark:text-white";
-const hint = "text-sm text-gray-600 dark:text-gray-300";
-const label = "block text-sm text-gray-700 dark:text-gray-200";
+const field = "input mt-1.5 block w-full";
+const select = "select mt-1.5 block w-full";
+const area = "textarea mt-1.5 block w-full font-mono text-xs";
+const button = "btn-primary disabled:opacity-60";
+const ghost = "btn-secondary disabled:opacity-60";
+const card = "panel-card panel-card-body space-y-4";
+const heading = "section-title";
+const hint = "hint mt-1";
+const label = "label block";
 
 function num(value: string) {
   const parsed = Number(value);
@@ -50,11 +48,11 @@ function parseRules(text: string): RoutingRule[] {
 
 function Check({ title, detail, checked, onChange }: { title: string; detail: string; checked: boolean; onChange: (next: boolean) => void }) {
   return (
-    <label className="flex items-start gap-2 text-sm text-gray-900 dark:text-white">
-      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="mt-0.5" />
-      <span>
-        {title}
-        <span className="block text-gray-600 dark:text-gray-300">{detail}</span>
+    <label className="flex min-h-10 cursor-pointer items-start gap-3 rounded-lg border border-gray-100 px-3 py-2.5 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-white/5">
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="mt-0.5 h-4 w-4 shrink-0" />
+      <span className="min-w-0">
+        <span className="block text-sm font-medium text-gray-900 dark:text-white">{title}</span>
+        <span className="hint mt-0.5 block">{detail}</span>
       </span>
     </label>
   );
@@ -74,7 +72,7 @@ function TriSelect({ title, value, onChange }: { title: string; value: Tri; onCh
   return (
     <label className={label}>
       {title}
-      <select value={value} onChange={(event) => onChange(event.target.value as Tri)} className={field}>
+      <select value={value} onChange={(event) => onChange(event.target.value as Tri)} className={select}>
         <option value="">Catalog value</option>
         <option value="true">Yes</option>
         <option value="false">No</option>
@@ -268,31 +266,34 @@ export function RoutingSettingsSection() {
   const lanes = ["interactive", "batch", "background"] as const;
 
   return (
-    <div>
+    <div className="page-stack">
       <ErrorNote>{error}</ErrorNote>
 
       <form onSubmit={onSaveSettings} className={card}>
-        <h2 className={heading}>Routing settings</h2>
+        <div>
+          <h2 className={heading}>Routing settings</h2>
+          <p className={hint}>Cost, session, and auto/rules behaviour.</p>
+        </div>
         <Check
           title="Strict zero-cost"
-          detail={`Only zero-price models may answer; a request with no zero-price route fails instead of spending.${strictEnv ? " The WOWROUTER_STRICT_ZERO_COST environment variable forces this on." : ""}${effectiveStrict && !strictZeroCost ? " Currently effective on." : ""}`}
+          detail={`Only zero-price models answer; otherwise the request fails.${strictEnv ? " Forced on by WOWROUTER_STRICT_ZERO_COST." : ""}${effectiveStrict && !strictZeroCost ? " Currently effective on." : ""}`}
           checked={strictZeroCost}
           onChange={setStrictZeroCost}
         />
         <Check
           title="Session affinity"
-          detail="Keep a session (X-WowRouter-Session header, or the request's user field) on the model that answered it last, while it stays available."
+          detail="Keep a session on its last model while available (session header or user field)."
           checked={sessionAffinity}
           onChange={setSessionAffinity}
         />
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="form-grid grid gap-3 sm:grid-cols-2">
           <label className={label}>
             Affinity TTL (seconds, 10–604800)
             <input type="number" min={10} max={604800} value={affinityTtl} onChange={(event) => setAffinityTtl(num(event.target.value))} className={field} />
           </label>
           <label className={label}>
             Default session pool
-            <select value={defaultPool} onChange={(event) => setDefaultPool(event.target.value)} className={field}>
+            <select value={defaultPool} onChange={(event) => setDefaultPool(event.target.value)} className={select}>
               <option value="">None</option>
               {defaultPool && !poolNames.includes(defaultPool) && <option value={defaultPool}>{defaultPool} (missing)</option>}
               {pools.map((pool) => (
@@ -310,22 +311,21 @@ export function RoutingSettingsSection() {
             placeholder={'[{"when":{"queryContains":"code"},"prefer":"reasoning"},{"when":{},"prefer":"cheapest"}]'}
             className={area}
           />
-          <span className="mt-1 block text-xs text-gray-500">
-            when: minContext, reasoning, queryContains, maxInputPrice. prefer: cheapest, fastest, largest-context, or reasoning.
-            An empty when is a catch-all. Combos with the rules strategy carry their own rules.
+          <span className="hint mt-1 block">
+            when: minContext, reasoning, queryContains, maxInputPrice · prefer: cheapest, fastest, largest-context, reasoning. Empty when = catch-all.
           </span>
         </label>
-        <button type="submit" disabled={busy === "settings"} className={button}>Save routing settings</button>
+        <div className="toolbar"><button type="submit" disabled={busy === "settings"} className={button}>Save routing settings</button></div>
       </form>
 
       <form onSubmit={onSaveAdmission} className={card}>
-        <h2 className={heading}>Admission lanes</h2>
-        <p className={hint}>
-          Cap concurrent requests per lane. Clients pick a lane with the X-WowRouter-Lane header
-          (interactive, batch, or background; anything else is interactive). Queued interactive work is admitted
-          ahead of batch and background; running work is never interrupted. A cap of 0 is unlimited.
-        </p>
-        <Check title="Admission on" detail="Requests over a lane cap queue until a slot frees or the queue wait expires." checked={admission.enabled} onChange={(next) => setAdmission({ ...admission, enabled: next })} />
+        <div>
+          <h2 className={heading}>Admission lanes</h2>
+          <p className={hint} title="Clients pick a lane with the X-WowRouter-Lane header (interactive, batch, or background; anything else is interactive). Queued interactive work is admitted ahead of batch and background; running work is never interrupted.">
+            Per-lane concurrency caps via X-WowRouter-Lane; 0 = unlimited.
+          </p>
+        </div>
+        <Check title="Admission on" detail="Over-cap requests queue until a slot frees or the wait expires." checked={admission.enabled} onChange={(next) => setAdmission({ ...admission, enabled: next })} />
         <div className="grid gap-3 sm:grid-cols-3">
           {lanes.map((lane) => (
             <label key={lane} className={label}>
@@ -336,7 +336,7 @@ export function RoutingSettingsSection() {
                 className={field}
               />
               {admissionStats && (
-                <span className="mt-1 block text-xs text-gray-500">
+                <span className="hint mt-1 block tabular-nums">
                   running {admissionStats.running[lane] ?? 0} · queued {admissionStats.queued[lane] ?? 0}
                 </span>
               )}
@@ -351,36 +351,39 @@ export function RoutingSettingsSection() {
             <input type="number" min={0} max={600000} value={admission.queueWaitMs} onChange={(event) => setAdmission({ ...admission, queueWaitMs: num(event.target.value) })} className={field} />
           </label>
         </div>
-        <div className="flex gap-2">
+        <div className="toolbar flex flex-wrap gap-2">
           <button type="submit" disabled={busy === "admission"} className={button}>Save admission</button>
           <button type="button" className={ghost} onClick={() => void load()}>Refresh</button>
         </div>
       </form>
 
       <section className={card}>
-        <h2 className={heading}>Pools</h2>
-        <p className={hint}>
-          A named set of account ids or session ids, picked round-robin or least-used, skipping unhealthy members.
-          A combo can pin an account pool by name; the default session pool above applies to sessions.
-        </p>
+        <div>
+          <h2 className={heading}>Pools</h2>
+          <p className={hint} title="A combo can pin an account pool by name; the default session pool above applies to sessions. Unhealthy members are skipped.">
+            Named account or session ids, picked round-robin or least-used.
+          </p>
+        </div>
         {pools.length === 0 ? (
-          <p className="text-sm text-gray-500">No pools yet. Add one below. Names are lowercase letters, digits, - or _.</p>
+          <p className="empty-state">No pools yet — add one below.</p>
         ) : (
           <ul className="divide-y divide-gray-100 dark:divide-gray-800">
             {pools.map((pool) => (
               <li key={pool.name} className="flex flex-wrap items-start justify-between gap-3 py-3">
-                <div>
-                  <p className="text-sm font-medium text-gray-900 dark:text-white">
-                    {pool.name} <span className="text-xs text-gray-500">{pool.kind} · {pool.strategy}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-gray-900 dark:text-white">
+                    <span className="break-words">{pool.name}</span>
+                    <span className="badge">{pool.kind}</span>
+                    <span className="badge">{pool.strategy}</span>
                   </p>
-                  <p className="mt-1 font-mono text-xs text-gray-500">
+                  <p className="mt-1 font-mono text-xs break-all text-gray-500">
                     {pool.members.join(", ")}
                     {pool.unhealthy?.length ? ` · unhealthy: ${pool.unhealthy.join(", ")}` : ""}
                   </p>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex shrink-0 flex-wrap items-center gap-1">
                   <button
-                    type="button" className="text-sm text-brand-600"
+                    type="button" className="btn-ghost"
                     onClick={() => void run(`pick-${pool.name}`, async () => {
                       const picked = await selectRoutingPoolMember(pool.name);
                       setPoolPick(`${picked.pool} → ${picked.member}`);
@@ -388,7 +391,7 @@ export function RoutingSettingsSection() {
                   >
                     Pick next
                   </button>
-                  <button type="button" className="text-sm text-brand-600" onClick={() => editPool(pool)}>Edit</button>
+                  <button type="button" className="btn-ghost" onClick={() => editPool(pool)}>Edit</button>
                   <DangerButton
                     label="Delete" title={`Delete pool ${pool.name}?`}
                     body="Combos or settings naming this pool will stop resolving it."
@@ -402,23 +405,24 @@ export function RoutingSettingsSection() {
             ))}
           </ul>
         )}
-        {poolPick && <p className="text-sm text-gray-600 dark:text-gray-300">Last pick: <span className="font-mono text-xs">{poolPick}</span></p>}
-        <form onSubmit={onSavePool} className="space-y-3 border-t border-gray-100 pt-3 dark:border-gray-800">
+        {poolPick && <p className="hint">Last pick: <span className="font-mono break-all">{poolPick}</span></p>}
+        <form onSubmit={onSavePool} className="space-y-3 border-t border-gray-100 pt-4 dark:border-gray-800">
           <div className="grid gap-3 sm:grid-cols-3">
             <label className={label}>
               Name
               <input value={poolName} onChange={(event) => setPoolName(event.target.value)} placeholder="team-a" className={field} />
+              <span className="hint mt-1 block">Lowercase letters, digits, - or _.</span>
             </label>
             <label className={label}>
               Kind
-              <select value={poolKind} onChange={(event) => setPoolKind(event.target.value)} className={field}>
+              <select value={poolKind} onChange={(event) => setPoolKind(event.target.value)} className={select}>
                 <option value="account">Account</option>
                 <option value="session">Session</option>
               </select>
             </label>
             <label className={label}>
               Strategy
-              <select value={poolStrategy} onChange={(event) => setPoolStrategy(event.target.value)} className={field}>
+              <select value={poolStrategy} onChange={(event) => setPoolStrategy(event.target.value)} className={select}>
                 <option value="round-robin">Round robin</option>
                 <option value="least-used">Least used</option>
               </select>
@@ -432,28 +436,29 @@ export function RoutingSettingsSection() {
             Unhealthy members (one per line, skipped)
             <textarea value={poolUnhealthy} onChange={(event) => setPoolUnhealthy(event.target.value)} rows={2} className={area} />
           </label>
-          <button type="submit" disabled={busy === "pool" || !poolName.trim() || !poolMembers.trim()} className={button}>Save pool</button>
+          <div className="toolbar"><button type="submit" disabled={busy === "pool" || !poolName.trim() || !poolMembers.trim()} className={button}>Save pool</button></div>
         </form>
       </section>
 
       <section className={card}>
-        <h2 className={heading}>Capability overrides</h2>
-        <p className={hint}>
-          Patch catalog facts for one model id — context, reasoning, prices, tools, vision. Empty fields keep the
-          catalog value. Ranking (auto, eco, rules, and friends) reads the overridden facts.
-        </p>
+        <div>
+          <h2 className={heading}>Capability overrides</h2>
+          <p className={hint} title="Ranking (auto, eco, rules, and friends) reads the overridden facts.">
+            Patch catalog facts for one model; empty fields keep the catalog value.
+          </p>
+        </div>
         {Object.keys(overrides).length === 0 ? (
-          <p className="text-sm text-gray-500">No overrides yet. Add one below, for example when the catalog price or context for a model is wrong.</p>
+          <p className="empty-state">No overrides yet — add one below.</p>
         ) : (
           <ul className="divide-y divide-gray-100 dark:divide-gray-800">
             {Object.entries(overrides).map(([modelId, override]) => (
               <li key={modelId} className="flex flex-wrap items-start justify-between gap-3 py-3">
-                <div>
-                  <p className="font-mono text-xs text-brand-500">{modelId}</p>
-                  <p className="mt-1 text-xs text-gray-500">{overrideSummary(override) || "no fields set"}</p>
+                <div className="min-w-0 flex-1">
+                  <p className="font-mono text-xs break-all text-brand-500">{modelId}</p>
+                  <p className="mt-1 text-xs break-words text-gray-500">{overrideSummary(override) || "no fields set"}</p>
                 </div>
-                <div className="flex items-center gap-3">
-                  <button type="button" className="text-sm text-brand-600" onClick={() => editOverride(modelId, override)}>Edit</button>
+                <div className="flex shrink-0 flex-wrap items-center gap-1">
+                  <button type="button" className="btn-ghost" onClick={() => editOverride(modelId, override)}>Edit</button>
                   <DangerButton
                     label="Delete" title={`Delete override for ${modelId}?`}
                     body="The catalog facts apply again."
@@ -467,7 +472,7 @@ export function RoutingSettingsSection() {
             ))}
           </ul>
         )}
-        <form onSubmit={onSaveOverride} className="space-y-3 border-t border-gray-100 pt-3 dark:border-gray-800">
+        <form onSubmit={onSaveOverride} className="space-y-3 border-t border-gray-100 pt-4 dark:border-gray-800">
           <label className={label}>
             Model id
             <input value={overrideModel} onChange={(event) => setOverrideModel(event.target.value)} placeholder="provider/model" className={field} />
@@ -489,7 +494,7 @@ export function RoutingSettingsSection() {
             <TriSelect title="Tools" value={overrideTools} onChange={setOverrideTools} />
             <TriSelect title="Vision" value={overrideVision} onChange={setOverrideVision} />
           </div>
-          <button type="submit" disabled={busy === "override" || !overrideModel.trim()} className={button}>Save override</button>
+          <div className="toolbar"><button type="submit" disabled={busy === "override" || !overrideModel.trim()} className={button}>Save override</button></div>
         </form>
       </section>
     </div>

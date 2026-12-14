@@ -11,12 +11,10 @@ import {
 } from "@/lib/api";
 import { useEffect, useState, type FormEvent } from "react";
 
-const field =
-  "mt-1 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white";
-const button = "rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60";
-const ghost =
-  "rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5";
-const label = "block text-sm text-gray-700 dark:text-gray-200";
+const field = "input mt-1 w-full";
+const button = "btn-primary";
+const ghost = "btn-secondary";
+const label = "label block";
 
 function num(value: string) {
   const parsed = Number(value);
@@ -25,11 +23,11 @@ function num(value: string) {
 
 function Check({ title, detail, checked, onChange }: { title: string; detail: string; checked: boolean; onChange: (next: boolean) => void }) {
   return (
-    <label className="flex items-start gap-2 text-sm text-gray-900 dark:text-white">
-      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="mt-0.5" />
+    <label className="flex min-h-10 items-start gap-2 rounded-lg px-2 py-2 text-sm hover:bg-gray-50 dark:hover:bg-white/5">
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="mt-0.5 size-4 shrink-0 accent-brand-500" />
       <span>
         {title}
-        <span className="block text-gray-600 dark:text-gray-300">{detail}</span>
+        <span className="hint block">{detail}</span>
       </span>
     </label>
   );
@@ -106,15 +104,15 @@ export function CacheSettingsSection() {
       <ErrorNote>{error}</ErrorNote>
 
       {settings && (
-        <form onSubmit={onSave} className="panel-card panel-card-body space-y-3">
-          <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Cache settings</h2>
+        <form onSubmit={onSave} className="panel-card panel-card-body space-y-4">
+          <h2 className="section-title">Cache settings</h2>
           <Check
             title="Semantic cache"
-            detail="Serve a previous response to a similar (not identical) prompt. Off by default; needs a panel password. Bypass per request with X-WowRouter-Semantic-Cache: off."
+            detail="Reuse replies for similar prompts. Off by default; needs panel password. Bypass: X-WowRouter-Semantic-Cache: off."
             checked={settings.semanticCache.enabled}
             onChange={(next) => setSettings({ ...settings, semanticCache: { ...settings.semanticCache, enabled: next } })}
           />
-          {warnings.semanticCache && <p className="text-xs text-gray-500">{warnings.semanticCache}</p>}
+          {warnings.semanticCache && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">{warnings.semanticCache}</p>}
           <div className="grid gap-3 sm:grid-cols-3">
             <label className={label}>
               Similarity threshold (0.5–1)
@@ -143,53 +141,64 @@ export function CacheSettingsSection() {
           </div>
           <Check
             title="Prompt-cache annotation"
-            detail="Record cache_control prefix hashes locally and label responses X-WowRouter-Prompt-Cache: hit or miss. Never rewrites the upstream request."
+            detail="Label responses X-WowRouter-Prompt-Cache hit/miss from local prefix hashes. Never rewrites requests."
             checked={settings.promptCache.enabled}
             onChange={(next) => setSettings({ ...settings, promptCache: { enabled: next } })}
           />
           <Check
             title="Idempotency replay"
-            detail="When a client sends an Idempotency-Key header, replay the stored response for the same key, endpoint, and body. Same key with a different body is a 409."
+            detail="Replay stored response for same Idempotency-Key + endpoint + body; different body is a 409."
             checked={settings.idempotency.enabled}
             onChange={(next) => setSettings({ ...settings, idempotency: { ...settings.idempotency, enabled: next } })}
           />
-          <label className={label}>
+          <label className={label + " sm:max-w-xs"}>
             Idempotency TTL (seconds, 60–604800)
             <input
               type="number" min={60} max={604800} value={settings.idempotency.ttlSec}
               onChange={(event) => setSettings({ ...settings, idempotency: { ...settings.idempotency, ttlSec: num(event.target.value) } })}
-              className={field + " sm:max-w-xs"}
+              className={field}
             />
           </label>
           <button type="submit" disabled={busy} className={button}>Save cache settings</button>
         </form>
       )}
 
-      <section className="panel-card panel-card-body space-y-3 text-sm">
-        <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Cache stats</h2>
-        {semantic ? (
-          <div className="space-y-1 text-gray-600 dark:text-gray-300">
-            <p>
-              Semantic cache {semantic.enabled ? `on (threshold ${semantic.threshold})` : "off"}: {semantic.semantic.entries} entries,{" "}
-              {semantic.semantic.hits} hits, {semantic.semantic.misses} misses
-              {semantic.semantic.oldest ? `, oldest ${semantic.semantic.oldest}` : ""}.
-            </p>
-            <p>
-              Prompt cache: {semantic.promptCache.prefixes} prefixes, {semantic.promptCache.hits} hits, {semantic.promptCache.misses} misses,{" "}
-              {semantic.promptCache.savedPrefixTokens} saved prefix tokens (local estimate).
-            </p>
+      <section className="panel-card panel-card-body space-y-4 text-sm">
+        <h2 className="section-title">Cache stats</h2>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="stat-card">
+            <p className="label">Semantic cache {semantic ? (semantic.enabled ? `on · threshold ${semantic.threshold}` : "off") : ""}</p>
+            {semantic ? (
+              <p className="mt-1 text-gray-600 dark:text-gray-300">
+                {semantic.semantic.entries} entries · {semantic.semantic.hits} hits · {semantic.semantic.misses} misses
+                {semantic.semantic.oldest ? <span className="hint block">Oldest {semantic.semantic.oldest}</span> : null}
+              </p>
+            ) : (
+              <p className="hint mt-1">Stats unavailable.</p>
+            )}
           </div>
-        ) : (
-          <p className="text-gray-500">Semantic and prompt-cache stats unavailable.</p>
-        )}
-        {idempotency ? (
-          <p className="text-gray-600 dark:text-gray-300">
-            Idempotency {idempotency.enabled ? `on (TTL ${idempotency.ttlSec}s)` : "off"}: {idempotency.stats.entries} entries,{" "}
-            {idempotency.stats.replays} replays, {idempotency.stats.conflicts} conflicts.
-          </p>
-        ) : (
-          <p className="text-gray-500">Idempotency stats unavailable.</p>
-        )}
+          <div className="stat-card">
+            <p className="label">Prompt cache</p>
+            {semantic ? (
+              <p className="mt-1 text-gray-600 dark:text-gray-300">
+                {semantic.promptCache.prefixes} prefixes · {semantic.promptCache.hits} hits · {semantic.promptCache.misses} misses
+                <span className="hint block">{semantic.promptCache.savedPrefixTokens} saved prefix tokens (estimate)</span>
+              </p>
+            ) : (
+              <p className="hint mt-1">Stats unavailable.</p>
+            )}
+          </div>
+          <div className="stat-card">
+            <p className="label">Idempotency {idempotency ? (idempotency.enabled ? `on · TTL ${idempotency.ttlSec}s` : "off") : ""}</p>
+            {idempotency ? (
+              <p className="mt-1 text-gray-600 dark:text-gray-300">
+                {idempotency.stats.entries} entries · {idempotency.stats.replays} replays · {idempotency.stats.conflicts} conflicts
+              </p>
+            ) : (
+              <p className="hint mt-1">Stats unavailable.</p>
+            )}
+          </div>
+        </div>
         <div className="flex items-center gap-3">
           <button type="button" className={ghost} onClick={() => void loadStats()}>Refresh stats</button>
           <DangerButton

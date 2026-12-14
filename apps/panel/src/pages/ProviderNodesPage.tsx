@@ -11,13 +11,10 @@ import {
 } from "@/lib/api";
 import { useEffect, useState, type FormEvent } from "react";
 
-const inputClass =
-  "w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white";
-const labelClass = "block text-sm font-medium text-gray-700 dark:text-gray-200";
-const primaryClass =
-  "rounded-lg bg-brand-500 px-3 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60";
-const secondaryClass =
-  "rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5";
+const inputClass = "input";
+const labelClass = "label";
+const primaryClass = "btn-primary";
+const secondaryClass = "btn-secondary";
 
 type Draft = {
   id: string | null;
@@ -175,21 +172,19 @@ export default function ProviderNodesPage() {
   }
 
   return (
-    <div>
+    <div className="page-stack">
       <PanelPageHeader title="Custom providers" />
-      <p className="mb-4 max-w-3xl text-sm text-gray-500">
-        Add your own OpenAI- or Anthropic-compatible endpoint — a local server such as Ollama or
-        LM Studio, a LAN box, or another gateway. Its models are called as{" "}
-        <code className="text-gray-700 dark:text-gray-200">slug/model</code> and also appear under
-        Providers, in combos, and in <code className="text-gray-700 dark:text-gray-200">/v1/models</code>.
+      <p className="hint -mt-2!">
+        Your own OpenAI-/Anthropic-compatible endpoint (Ollama, LAN box, gateway). Models:{" "}
+        <code className="text-gray-700 dark:text-gray-200">slug/model</code>
       </p>
       <ErrorNote>{error}</ErrorNote>
 
-      <form onSubmit={onSave} className="panel-card panel-card-body mb-4 space-y-4">
-        <h2 className="text-sm font-semibold text-gray-900 dark:text-white">
+      <form onSubmit={onSave} className="panel-card panel-card-body space-y-4">
+        <h2 className="section-title">
           {draft.id ? `Edit ${draft.name || "custom provider"}` : "Add a custom provider"}
         </h2>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="form-grid">
           <div>
             <label className={labelClass} htmlFor="node-name">Name</label>
             <input
@@ -198,7 +193,7 @@ export default function ProviderNodesPage() {
               onChange={(event) => setDraft({ ...draft, name: event.target.value })}
               placeholder="My LAN box"
               required
-              className={inputClass}
+              className={`${inputClass} mt-1.5`}
             />
           </div>
           <div>
@@ -208,10 +203,10 @@ export default function ProviderNodesPage() {
               value={draft.slug}
               onChange={(event) => setDraft({ ...draft, slug: event.target.value })}
               placeholder="Derived from the name"
-              className={inputClass}
+              className={`${inputClass} mt-1.5`}
             />
-            <p className="mt-1 text-xs text-gray-500">
-              Models are called as slug/model. It cannot match a built-in provider.
+            <p className="hint mt-1">
+              Called as slug/model; must not match a built-in.
             </p>
           </div>
           <div>
@@ -222,7 +217,7 @@ export default function ProviderNodesPage() {
               onChange={(event) =>
                 setDraft({ ...draft, protocol: event.target.value as Draft["protocol"] })
               }
-              className={inputClass}
+              className="select mt-1.5"
             >
               <option value="openai">OpenAI-compatible (chat completions)</option>
               <option value="anthropic">Anthropic-compatible (Messages)</option>
@@ -240,10 +235,10 @@ export default function ProviderNodesPage() {
                   : "https://api.example.com/v1 or http://127.0.0.1:11434/v1"
               }
               required
-              className={inputClass}
+              className={`${inputClass} mt-1.5`}
             />
-            <p className="mt-1 text-xs text-gray-500">
-              https anywhere; http only for localhost, a private/LAN address, or a .local name.
+            <p className="hint mt-1">
+              https anywhere; http only for localhost / LAN / .local.
             </p>
           </div>
           <div>
@@ -259,10 +254,10 @@ export default function ProviderNodesPage() {
                   ? `Saved (${draft.apiKeyHint}) — leave blank to keep`
                   : "Optional for local servers"
               }
-              className={inputClass}
+              className={`${inputClass} mt-1.5`}
             />
             {draft.id && draft.hasApiKey && (
-              <label className="mt-2 flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+              <label className="mt-2 flex min-h-9 cursor-pointer items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
                 <input
                   type="checkbox"
                   checked={draft.clearKey}
@@ -279,14 +274,14 @@ export default function ProviderNodesPage() {
               value={draft.models}
               onChange={(event) => setDraft({ ...draft, models: event.target.value })}
               placeholder={"llama-3.1-8b\nqwen3-32b"}
-              className={`${inputClass} min-h-20`}
+              className="textarea mt-1.5 min-h-20"
             />
-            <p className="mt-1 text-xs text-gray-500">
-              Or save first, then use Discover models on the provider below.
+            <p className="hint mt-1">
+              Or save first, then Discover models below.
             </p>
           </div>
         </div>
-        <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+        <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
           <input
             type="checkbox"
             checked={draft.enabled}
@@ -306,20 +301,24 @@ export default function ProviderNodesPage() {
         </div>
       </form>
 
+      {!loading && nodes.length > 0 && (
+        <h2 className="section-title">
+          Your providers <span className="font-normal text-gray-500">({nodes.length})</span>
+        </h2>
+      )}
       <div className="grid gap-3">
         {nodes.map((node) => (
-          <section key={node.id} className="panel-card panel-card-body space-y-2">
+          <section key={node.id} className="panel-card panel-card-body space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <p className="text-sm font-medium text-gray-900 dark:text-white">
-                  {node.name}{" "}
-                  <span className="font-normal text-gray-500">
-                    {node.slug}/… · {node.protocol === "anthropic" ? "Anthropic" : "OpenAI"}-compatible
-                    {node.enabled ? "" : " · off"}
-                  </span>
+                <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-gray-900 dark:text-white">
+                  {node.name}
+                  <span className="badge">{node.slug}/…</span>
+                  <span className="badge">{node.protocol === "anthropic" ? "Anthropic" : "OpenAI"}</span>
+                  {!node.enabled && <span className="badge">Off</span>}
                 </p>
-                <p className="mt-1 text-sm break-all text-gray-500">{node.baseUrl}</p>
-                <p className="mt-1 text-sm text-gray-500">
+                <p className="mt-1.5 font-mono text-xs break-all text-gray-500">{node.baseUrl}</p>
+                <p className="mt-1 text-xs break-words text-gray-500">
                   {node.hasApiKey ? `Key saved (${node.apiKeyHint})` : "No API key"} ·{" "}
                   {node.models.length === 0
                     ? "No models yet"
@@ -348,7 +347,7 @@ export default function ProviderNodesPage() {
               </button>
             </div>
             {results[node.id] && (
-              <p className="text-sm text-gray-600 dark:text-gray-300" role="status">
+              <p className="rounded-lg bg-gray-50 px-3 py-2 text-sm break-words text-gray-600 dark:bg-white/5 dark:text-gray-300" role="status">
                 {results[node.id]}
               </p>
             )}
@@ -358,7 +357,7 @@ export default function ProviderNodesPage() {
         {!loading && nodes.length === 0 && (
           <EmptyState
             title="No custom providers yet"
-            body="Add one above. A local Ollama server is http://127.0.0.1:11434/v1 with no API key; then Discover models to fill the model list."
+            body="Add one above — e.g. Ollama at http://127.0.0.1:11434/v1, no key."
           />
         )}
       </div>

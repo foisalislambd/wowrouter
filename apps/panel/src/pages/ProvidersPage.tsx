@@ -139,8 +139,8 @@ export default function ProvidersPage() {
   const visible = connect === "all" ? providers : providers.filter((provider) => (providerGuide(provider)?.kind ?? provider.connectKind) === connect || (connect === "web" && ["cookie", "token"].includes(providerGuide(provider)?.kind ?? "")));
 
   return (
-    <div>
-      <div className="sticky top-0 z-10 -mx-4 mb-4 bg-[#f9fafb]/95 px-4 pt-1 pb-3 backdrop-blur-sm sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 dark:bg-[#101828]/95">
+    <div className="page-stack">
+      <div className="sticky top-0 z-10 -mx-4 bg-[#f9fafb]/95 px-4 pt-1 pb-3 backdrop-blur-sm sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 dark:bg-[#101828]/95">
       <PanelPageHeader
         title="Providers"
         actions={
@@ -151,14 +151,14 @@ export default function ProvidersPage() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search providers"
-              className="h-10 w-full rounded-lg border border-gray-200 bg-white py-2 pr-9 pl-9 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
+              className="input w-full pr-9! pl-9!"
               aria-label="Search providers"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => setQuery("")}
-                className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1 text-gray-400 hover:text-gray-700 dark:hover:text-white"
+                className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none dark:hover:bg-white/10 dark:hover:text-white"
                 aria-label="Clear search"
               >
                 <X className="h-3.5 w-3.5" />
@@ -167,25 +167,25 @@ export default function ProvidersPage() {
           </label>
         }
       />
-      <label className="mt-2 flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
-        Show
-        <select aria-label="Provider readiness" value={state} onChange={(event) => setState(event.target.value)} className="h-9 rounded-lg border border-gray-200 bg-white px-2 text-sm dark:border-gray-700 dark:bg-white/5 dark:text-white">
+      <div className="toolbar mt-1 flex-wrap!">
+        <span className="text-sm text-gray-500">Show</span>
+        <select aria-label="Provider readiness" value={state} onChange={(event) => setState(event.target.value)} className="select w-auto! flex-1 sm:flex-none">
           <option value="all">All providers</option>
           <option value="ready">Ready</option>
           <option value="setup">Needs setup</option>
         </select>
-        <select aria-label="Connection type" value={connect} onChange={(event) => setConnect(event.target.value)} className="h-9 rounded-lg border border-gray-200 bg-white px-2 text-sm dark:border-gray-700 dark:bg-white/5 dark:text-white">
+        <select aria-label="Connection type" value={connect} onChange={(event) => setConnect(event.target.value)} className="select w-auto! flex-1 sm:flex-none">
           <option value="all">Any connection</option>
           <option value="apikey">API key</option>
           <option value="oauth">OAuth sign-in</option>
           <option value="web">Web login (cookie/token)</option>
           <option value="local">Local app / CLI</option>
         </select>
-        <Link to="/providers/services" className="text-sm font-medium text-brand-600 hover:underline">Embedded services</Link>
-      </label>
+        <Link to="/providers/services" className="btn-ghost">Embedded services</Link>
+      </div>
       </div>
       {categories.length > 0 && (
-        <div className="mb-4 flex flex-wrap gap-2">
+        <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0" aria-label="Provider categories">
           {categories.map((item) => {
             const active = category === item.id;
             return (
@@ -193,7 +193,7 @@ export default function ProvidersPage() {
                 key={item.id}
                 type="button"
                 onClick={() => setCategory(item.id)}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none ${
                   active
                     ? "border-brand-500 bg-brand-500 text-white"
                     : "border-gray-200 bg-white text-gray-600 hover:border-brand-300 dark:border-gray-700 dark:bg-white/5 dark:text-gray-300"
@@ -208,17 +208,31 @@ export default function ProvidersPage() {
           })}
         </div>
       )}
-      {error && <p className="mb-4 text-sm text-error-500">{error}</p>}
+      {error && <p className="text-sm text-error-500" role="alert">{error}</p>}
       {(debounced || total > 0) && (
-        <p className="mb-4 text-sm text-gray-500">
-          {visible.length} of {total}{connect !== "all" ? " (connection filter applies to loaded providers — scroll to load more)" : ""}
+        <p className="hint" role="status">
+          {visible.length} of {total}
+          {connect !== "all" ? " · connection filter covers loaded providers — scroll for more" : ""}
         </p>
       )}
       {loading && providers.length === 0 ? (
-        <div className="panel-card panel-card-body text-sm text-gray-500">Loading providers…</div>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-label="Loading providers…" role="status">
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="panel-card panel-card-body animate-pulse" aria-hidden="true">
+              <div className="flex gap-3">
+                <div className="h-11 w-11 shrink-0 rounded-xl bg-gray-100 dark:bg-white/10" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="h-4 w-2/3 rounded bg-gray-100 dark:bg-white/10" />
+                  <div className="h-3 w-full rounded bg-gray-100 dark:bg-white/10" />
+                  <div className="h-3 w-1/2 rounded bg-gray-100 dark:bg-white/10" />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
       ) : visible.length === 0 ? (
-        <div className="panel-card panel-card-body text-sm text-gray-500">
-          {debounced ? "No providers match that search." : "No providers in this category."}
+        <div className="panel-card">
+          <p className="empty-state">{debounced ? "No providers match that search." : "No providers in this category."}</p>
         </div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -226,21 +240,21 @@ export default function ProvidersPage() {
             <Link
               key={provider.slug}
               to={`/providers/${provider.slug}`}
-              className="panel-card panel-card-body flex h-full flex-col transition hover:border-brand-300 dark:hover:border-brand-500/40"
+              className="panel-card panel-card-body flex h-full flex-col transition hover:-translate-y-px hover:border-brand-300 hover:shadow-md focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none dark:hover:border-brand-500/40"
             >
-              <div className="flex items-start gap-3">
+              <div className="flex items-start gap-3 pb-4">
                 <ProviderMark slug={provider.slug} name={provider.displayName} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="truncate text-base font-semibold text-gray-900 dark:text-white">{provider.displayName}</h2>
+                    <h2 className="truncate text-[15px] font-semibold text-gray-900 dark:text-white" title={provider.displayName}>{provider.displayName}</h2>
                     <Status provider={provider} />
                   </div>
-                  <p className="mt-1 line-clamp-2 min-h-10 text-sm leading-5 text-gray-500 dark:text-gray-400">
+                  <p className="mt-1 line-clamp-2 min-h-10 text-sm leading-5 text-gray-500 dark:text-gray-400" title={provider.summary}>
                     {provider.summary}
                   </p>
                 </div>
               </div>
-              <div className="mt-4 flex items-center justify-between gap-3 text-xs text-gray-500">
+              <div className="mt-auto flex items-center justify-between gap-3 border-t border-gray-100 pt-3 text-xs text-gray-500 dark:border-gray-800">
                 <span className="truncate">
                   {provider.activeModels} active / {provider.totalModels} models · {connectKindLabel(provider)}
                 </span>
@@ -261,7 +275,7 @@ export default function ProvidersPage() {
         </div>
       )}
       <div ref={bottomRef} className="h-8" />
-      {paging && <p className="pb-4 text-center text-sm text-gray-400">Loading more…</p>}
+      {paging && <p className="pb-2 text-center text-xs text-gray-400" role="status">Loading more…</p>}
     </div>
   );
 }
@@ -278,7 +292,7 @@ function Status({ provider }: { provider: Provider }) {
   const label = unsupported ? "Unsupported" : ready ? "Ready" : "Setup";
   return (
     <span
-      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${
         ready
           ? "bg-success-50 text-success-600 dark:bg-success-500/10"
           : unsupported

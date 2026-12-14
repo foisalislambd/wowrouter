@@ -27,12 +27,9 @@ function bufferToB64url(buffer: ArrayBuffer): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-const field =
-  "mt-4 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white";
-const primary =
-  "mt-3 w-full rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60";
-const secondary =
-  "mt-3 w-full rounded-lg border border-gray-200 px-4 py-2 text-sm dark:border-gray-700 dark:text-gray-200 disabled:opacity-60";
+const field = "input mt-1 w-full";
+const primary = "btn-primary w-full justify-center";
+const secondary = "btn-secondary w-full justify-center";
 
 export default function LoginPage({ onSuccess }: { onSuccess: () => void }) {
   const [username, setUsername] = useState("");
@@ -130,74 +127,47 @@ export default function LoginPage({ onSuccess }: { onSuccess: () => void }) {
   }
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-gray-50 px-4 dark:bg-gray-950">
-      <form onSubmit={onSubmit} className="panel-card w-full max-w-sm p-6">
-        <p className="text-lg font-semibold text-gray-900 dark:text-white">WowRouter</p>
-        <p className="mt-1 text-sm text-gray-500">This panel asks you to sign in.</p>
-        {error && <p className="mt-3 text-sm text-error-500">{error}</p>}
+    <div className="flex min-h-dvh items-center justify-center bg-gray-50 px-4 py-8 dark:bg-gray-950">
+      <form onSubmit={onSubmit} className="panel-card w-full max-w-sm space-y-4 p-6 shadow-sm sm:p-8">
+        <div className="space-y-2 text-center">
+          <span aria-hidden className="mx-auto flex size-10 items-center justify-center rounded-xl bg-brand-500 text-base font-semibold text-white">W</span>
+          <p className="text-xl font-semibold text-gray-900 dark:text-white">WowRouter</p>
+          <p className="hint">Sign in to continue.</p>
+        </div>
+        {error && <p className="rounded-lg bg-error-50 px-3 py-2 text-sm text-error-500 dark:bg-error-500/10">{error}</p>}
         {oidc && !challenge && (
-          <a href="/api/oidc/start" className="mt-4 block rounded-lg border border-gray-200 px-4 py-2 text-center text-sm dark:border-gray-700">
-            Continue with SSO
-          </a>
+          <>
+            <a href="/api/oidc/start" className="btn-secondary w-full justify-center">Continue with SSO</a>
+            {passwordOn && (
+              <div className="flex items-center gap-3 text-xs text-gray-400" aria-hidden>
+                <span className="h-px flex-1 bg-gray-200 dark:bg-gray-800" />or<span className="h-px flex-1 bg-gray-200 dark:bg-gray-800" />
+              </div>
+            )}
+          </>
         )}
         {passwordOn && !challenge && (
-          <>
-            <input
-              type="text"
-              autoComplete="username"
-              value={username}
-              onChange={(event) => setUsername(event.target.value)}
-              placeholder="Username (leave empty for panel password)"
-              className={field}
-            />
-            <input
-              type="password"
-              autoFocus
-              autoComplete="current-password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              placeholder="Password"
-              className={field}
-            />
-            <button type="submit" disabled={busy || password.length === 0} className={primary}>
-              Sign in
-            </button>
-            <button type="button" disabled={busy} onClick={signInWithPasskey} className={secondary}>
-              Sign in with passkey
-            </button>
-          </>
+          <div className="space-y-3">
+            <label className="label block">Username
+              <input type="text" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} placeholder="Leave empty for panel password" className={field} />
+            </label>
+            <label className="label block">Password
+              <input type="password" autoFocus autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Password" className={field} />
+            </label>
+            <button type="submit" disabled={busy || password.length === 0} className={primary}>Sign in</button>
+            <button type="button" disabled={busy} onClick={signInWithPasskey} className={secondary}>Sign in with passkey</button>
+          </div>
         )}
         {challenge && (
-          <>
-            <p className="mt-4 text-sm text-gray-600 dark:text-gray-300">
-              Enter the 6-digit code from your authenticator app.
-            </p>
-            <input
-              type="text"
-              autoFocus
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
-              placeholder="6-digit code"
-              className={field}
-            />
-            <button type="submit" disabled={busy || code.length !== 6} className={primary}>
-              Verify code
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                setChallenge("");
-                setCode("");
-                setError("");
-              }}
-              className={secondary}
-            >
+          <div className="space-y-3">
+            <label className="label block">Authenticator code
+              <input type="text" autoFocus inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value)} placeholder="6-digit code" className={field} />
+            </label>
+            <p className="hint">Enter the 6-digit code from your authenticator app.</p>
+            <button type="submit" disabled={busy || code.length !== 6} className={primary}>Verify code</button>
+            <button type="button" disabled={busy} onClick={() => { setChallenge(""); setCode(""); setError(""); }} className={secondary}>
               Back to password
             </button>
-          </>
+          </div>
         )}
       </form>
     </div>

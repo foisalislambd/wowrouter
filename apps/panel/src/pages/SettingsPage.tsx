@@ -166,162 +166,167 @@ export default function SettingsPage() {
     }
   }
 
+  const sections: [string, string][] = [
+    ["account", "Account"], ["oidc", "OIDC"], ["helpers", "Helpers"], ["guardrails", "Guardrails"],
+    ["language", "Language"], ["safety", "Safety"], ["remote", "Remote"], ["security", "Security"],
+    ["backups", "Backups"], ["sidebar", "Sidebar"], ["background", "Background"], ["danger", "Danger zone"],
+  ];
   return (
-    <div>
+    <div className="page-stack">
       <PanelPageHeader
         title={t("nav.settings")}
-        actions={<Link to="/changelog" className="rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 dark:border-gray-700 dark:text-gray-200">{t("nav.changelog")}</Link>}
+        actions={<Link to="/changelog" className="btn-secondary">{t("nav.changelog")}</Link>}
       />
-      {error && <p className="mb-4 text-sm text-error-500">{error}</p>}
-      <div className="panel-card panel-card-body space-y-4">
-        <div>
-          <p className="text-xs tracking-wide text-gray-500 uppercase">Data folder</p>
-          <p className="mt-1 font-mono text-sm text-gray-900 dark:text-white">{dataDir || "—"}</p>
+      <nav aria-label="Settings sections" className="sticky top-2 z-10 flex gap-1 overflow-x-auto rounded-xl border border-gray-200 bg-white/90 p-1 backdrop-blur dark:border-gray-800 dark:bg-gray-950/90">
+        {sections.map(([id, label]) => (
+          <a key={id} href={`#${id}`} className="whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-white/10 dark:hover:text-white">
+            {label}
+          </a>
+        ))}
+      </nav>
+      {error && <p className="rounded-lg bg-error-50 px-3 py-2 text-sm text-error-500 dark:bg-error-500/10">{error}</p>}
+      {authMessage && <p className="rounded-lg bg-success-50 px-3 py-2 text-sm text-success-600 dark:bg-success-500/10">{authMessage}</p>}
+
+      <section id="account" className="panel-card panel-card-body scroll-mt-20 space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="section-title">Account &amp; password</h2>
+          <span className="badge">{authOn ? "Password on" : "Password off"}</span>
         </div>
-        <div>
-          <p className="text-xs tracking-wide text-gray-500 uppercase">Listen address</p>
-          <p className="mt-1 font-mono text-sm text-gray-900 dark:text-white">{address || "—"}</p>
+        <div className="form-grid">
+          <div className="rounded-lg bg-gray-50 p-3 dark:bg-white/5">
+            <p className="label block">Data folder</p>
+            <p className="mt-1 truncate font-mono text-sm" title={dataDir}>{dataDir || "—"}</p>
+          </div>
+          <div className="rounded-lg bg-gray-50 p-3 dark:bg-white/5">
+            <p className="label block">Listen address</p>
+            <p className="mt-1 truncate font-mono text-sm" title={address}>{address || "—"}</p>
+          </div>
         </div>
-        <div className="border-t border-gray-100 pt-4 dark:border-gray-800">
-          <p className="text-xs tracking-wide text-gray-500 uppercase">Panel password</p>
-          <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
-            Off by default, so this computer can open the panel with no login. Turn it on before the router is reachable from another machine, such as a VPS or a published Docker port. Router keys for Cursor stay separate.
+        <p className="hint">Off by default (no login on this computer). Turn on before exposing the router; router keys stay separate.</p>
+        <div className="form-grid">
+          {authOn && (
+            <label className="label sm:col-span-2">Current password
+              <input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} placeholder="Current password" className="input mt-1 w-full" />
+            </label>
+          )}
+          <label className="label block">{authOn ? "New password" : "Password"}
+            <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder={authOn ? "New password" : "Password (8+ characters)"} className="input mt-1 w-full" />
+          </label>
+          <label className="label block">Confirm password
+            <input type="password" value={confirm} onChange={(event) => setConfirm(event.target.value)} placeholder="Confirm password" className="input mt-1 w-full" />
+          </label>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => onAuth(true)} disabled={busy} className="btn-primary">
+            {authOn ? "Change password" : "Turn on password"}
+          </button>
+          {authOn && (
+            <button type="button" onClick={() => onAuth(false)} disabled={busy} className="btn-secondary">Turn off</button>
+          )}
+        </div>
+      </section>
+
+      <section id="oidc" className="panel-card panel-card-body scroll-mt-20 space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="section-title">Sign in with OIDC</h2>
+          <span className="badge">{oidcOn ? "On" : "Off"}</span>
+        </div>
+        <p className="hint">Optional, off by default. Register this redirect URL with your provider:</p>
+        <p className="break-all rounded-lg bg-gray-50 px-3 py-2 font-mono text-xs dark:bg-white/5">{redirectUrl || "—"}</p>
+        <div className="form-grid">
+          <label className="label sm:col-span-2">Issuer URL
+            <input value={issuer} onChange={(event) => setIssuer(event.target.value)} placeholder="Issuer URL" className="input mt-1 w-full" />
+          </label>
+          <label className="label block">Client id
+            <input value={clientId} onChange={(event) => setClientId(event.target.value)} placeholder="Client id" className="input mt-1 w-full" />
+          </label>
+          <label className="label block">Client secret
+            <input type="password" value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} placeholder="Client secret" className="input mt-1 w-full" />
+          </label>
+          <label className="label block">Allowed emails
+            <input value={oidcEmails} onChange={(event) => setOidcEmails(event.target.value)} placeholder="Comma separated (or *@domain)" className="input mt-1 w-full" />
+          </label>
+          <label className="label block">Allowed subjects (sub)
+            <input value={oidcSubjects} onChange={(event) => setOidcSubjects(event.target.value)} placeholder="Comma separated" className="input mt-1 w-full" />
+          </label>
+        </div>
+        <p className="hint">Only allow-listed accounts can sign in; at least one email or subject is required{oidcEnvAllow ? " (allow-list also set by environment)" : ""}.</p>
+        {oidcOn && !oidcAllowConfigured && (
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+            Warning: OIDC is on with no allow-list — any account this issuer authenticates can sign in. Add allowed emails or subjects.
           </p>
-          {authMessage && <p className="mt-2 text-sm text-success-600">{authMessage}</p>}
-          <div className="mt-3 grid gap-2 sm:max-w-sm">
-            {authOn && (
-              <input
-                type="password"
-                value={currentPassword}
-                onChange={(event) => setCurrentPassword(event.target.value)}
-                placeholder="Current password"
-                className="h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
-              />
-            )}
-            <input
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              placeholder={authOn ? "New password" : "Password"}
-              className="h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
-            />
-            <input
-              type="password"
-              value={confirm}
-              onChange={(event) => setConfirm(event.target.value)}
-              placeholder="Confirm password"
-              className="h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
-            />
-            <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => onAuth(true)} disabled={busy} className="rounded-lg bg-brand-500 px-3 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60">
-                {authOn ? "Change password" : "Turn on password"}
-              </button>
-              {authOn && (
-                <button type="button" onClick={() => onAuth(false)} disabled={busy} className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700">
-                  Turn off
-                </button>
-              )}
-            </div>
-          </div>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => onOIDC(true)} disabled={busy} className="btn-primary">
+            {oidcOn ? "Update OIDC" : "Turn on OIDC"}
+          </button>
+          {oidcOn && (
+            <button type="button" onClick={() => onOIDC(false)} disabled={busy} className="btn-secondary">Turn off</button>
+          )}
         </div>
-        <div className="border-t border-gray-100 pt-4 dark:border-gray-800">
-          <p className="text-xs tracking-wide text-gray-500 uppercase">Sign in with OIDC</p>
-          <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
-            Optional. Off by default. The panel asks for a password or this provider only after you turn one of them on. Register this redirect URL with the provider.
-          </p>
-          <p className="mt-2 font-mono text-xs text-gray-800 dark:text-gray-100">{redirectUrl || "—"}</p>
-          <div className="mt-3 grid gap-2 sm:max-w-md">
-            <input value={issuer} onChange={(event) => setIssuer(event.target.value)} placeholder="Issuer URL" className="h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white" />
-            <input value={clientId} onChange={(event) => setClientId(event.target.value)} placeholder="Client id" className="h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white" />
-            <input type="password" value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} placeholder="Client secret" className="h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white" />
-            <input value={oidcEmails} onChange={(event) => setOidcEmails(event.target.value)} placeholder="Allowed emails, comma separated (or *@domain)" className="h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white" />
-            <input value={oidcSubjects} onChange={(event) => setOidcSubjects(event.target.value)} placeholder="Allowed subjects (sub), comma separated" className="h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white" />
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              Only allow-listed accounts can sign in. Turning OIDC on requires at least one allowed email or subject{oidcEnvAllow ? " (an allow-list is also set by environment variable)" : ""}.
-            </p>
-            {oidcOn && !oidcAllowConfigured && (
-              <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
-                Warning: OIDC is on with no allow-list, so any account this issuer authenticates can sign in to the panel. Add allowed emails or subjects and update OIDC.
-              </p>
-            )}
-            <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => onOIDC(true)} disabled={busy} className="rounded-lg bg-brand-500 px-3 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60">
-                {oidcOn ? "Update OIDC" : "Turn on OIDC"}
-              </button>
-              {oidcOn && (
-                <button type="button" onClick={() => onOIDC(false)} disabled={busy} className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700">
-                  Turn off
-                </button>
-              )}
-            </div>
-          </div>
+      </section>
+
+      <section id="helpers" className="panel-card panel-card-body scroll-mt-20 space-y-4">
+        <h2 className="section-title">Prompt helpers</h2>
+        <p className="hint">All off by default. Compression rewrites locally, cache stores replies here, memory sends Memory-page notes.</p>
+        <div className="form-grid">
+          <label className="label block">Compression
+            <select value={features.compression || "off"} onChange={(event) => setFeatures({ ...features, compression: event.target.value })} className="select mt-1 w-full">
+              <option value="off">Off</option>
+              <option value="light">Light — squeeze spaces</option>
+              <option value="caveman">Caveman — drop filler words</option>
+              <option value="dedup">Dedup — drop repeated lines</option>
+              <option value="headroom">Headroom — sidecar on port 8788, local tabular compaction as fallback</option>
+              <option value="rtk">RTK — drop shell prompt lines</option>
+              <option value="terse">Terse</option>
+              <option value="ultra">Ultra</option>
+              <option value="llmlingua">LLMLingua — sidecar model, heuristic pruning until configured</option>
+              <option value="omniglyph">OmniGlyph — context-as-image sidecar (vision models)</option>
+            </select>
+          </label>
+          <label className="label block">Cache TTL (seconds)
+            <input type="number" min={30} max={86400} value={features.cacheTtl} onChange={(event) => setFeatures({ ...features, cacheTtl: Number(event.target.value) })} className="input mt-1 w-full" />
+          </label>
+          <label className="flex min-h-10 items-center gap-2 text-sm">
+            <input type="checkbox" checked={features.cache} onChange={(event) => setFeatures({ ...features, cache: event.target.checked })} className="size-4 shrink-0 accent-brand-500" />
+            Response cache
+          </label>
+          <label className="flex min-h-10 items-center gap-2 text-sm">
+            <input type="checkbox" checked={features.memory} onChange={(event) => setFeatures({ ...features, memory: event.target.checked })} className="size-4 shrink-0 accent-brand-500" />
+            Memory notes
+          </label>
         </div>
-        <div className="border-t border-gray-100 pt-4 dark:border-gray-800">
-          <p className="text-xs tracking-wide text-gray-500 uppercase">Prompt helpers</p>
-          <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">All off by default. Compression rewrites text locally. Cache stores non-streaming replies on this computer. Memory sends notes from the Memory page.</p>
-          <div className="mt-3 space-y-2 text-sm text-gray-800 dark:text-gray-100">
-            <label className="flex items-center gap-2">
-              Compression
-              <select value={features.compression || "off"} onChange={(event) => setFeatures({ ...features, compression: event.target.value })} className="h-9 rounded-lg border border-gray-200 bg-white px-2 dark:border-gray-700 dark:bg-white/5">
-                <option value="off">Off</option>
-                <option value="light">Light — squeeze spaces</option>
-                <option value="caveman">Caveman — drop filler words</option>
-                <option value="dedup">Dedup — drop repeated lines</option>
-                <option value="headroom">Headroom — sidecar on port 8788, local tabular compaction as fallback</option>
-                <option value="rtk">RTK — drop shell prompt lines</option>
-                <option value="terse">Terse</option>
-                <option value="ultra">Ultra</option>
-                <option value="llmlingua">LLMLingua — sidecar model, heuristic pruning until configured</option>
-                <option value="omniglyph">OmniGlyph — context-as-image sidecar (vision models)</option>
-              </select>
-            </label>
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={features.cache} onChange={(event) => setFeatures({ ...features, cache: event.target.checked })} />
-              Response cache
-            </label>
-            <label className="flex items-center gap-2">
-              Cache for
-              <input type="number" min={30} max={86400} value={features.cacheTtl} onChange={(event) => setFeatures({ ...features, cacheTtl: Number(event.target.value) })} className="h-9 w-28 rounded-lg border border-gray-200 bg-white px-2 dark:border-gray-700 dark:bg-white/5" />
-              seconds
-            </label>
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={features.memory} onChange={(event) => setFeatures({ ...features, memory: event.target.checked })} />
-              Memory notes
-            </label>
-            <button type="button" onClick={onFeatures} disabled={busy} className="rounded-lg bg-brand-500 px-3 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60">
-              Save helpers
-            </button>
-          </div>
-        </div>
-        <GuardrailSettingsSection />
-        <LanguageChoice />
-        <SafetySettingsSection initial={safety} />
-        <RemoteSettingsSection />
-        <SecuritySettings />
-        <BackupSettings />
-        <SidebarChoices />
-        <div className="border-t border-gray-100 pt-4 dark:border-gray-800">
-          <p className="text-xs tracking-wide text-gray-500 uppercase">Background</p>
-          <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">The router keeps running after you close the window. Quit it from the tray icon.</p>
-          {osName === "windows" ? (
-            <label className="mt-3 flex items-center gap-2 text-sm text-gray-800 dark:text-gray-100">
-              <input type="checkbox" checked={startWithWindows} onChange={(event) => onStartup(event.target.checked)} />
-              Start when Windows starts
-            </label>
-          ) : null}
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-4 dark:border-gray-800">
+        <button type="button" onClick={onFeatures} disabled={busy} className="btn-primary">Save helpers</button>
+      </section>
+
+      <section id="guardrails" className="panel-card panel-card-body scroll-mt-20"><GuardrailSettingsSection /></section>
+      <LanguageChoice />
+      <section id="safety" className="panel-card panel-card-body scroll-mt-20"><SafetySettingsSection initial={safety} /></section>
+      <section id="remote" className="panel-card panel-card-body scroll-mt-20"><RemoteSettingsSection /></section>
+      <section id="security" className="panel-card panel-card-body scroll-mt-20"><SecuritySettings /></section>
+      <section id="backups" className="panel-card panel-card-body scroll-mt-20"><BackupSettings /></section>
+      <SidebarChoices />
+
+      <section id="background" className="panel-card panel-card-body scroll-mt-20 space-y-3">
+        <h2 className="section-title">Background</h2>
+        <p className="hint">The router keeps running after you close the window. Quit it from the tray icon.</p>
+        {osName === "windows" ? (
+          <label className="flex min-h-10 items-center gap-2 text-sm">
+            <input type="checkbox" checked={startWithWindows} onChange={(event) => onStartup(event.target.checked)} className="size-4 shrink-0 accent-brand-500" />
+            Start when Windows starts
+          </label>
+        ) : null}
+      </section>
+
+      <section id="danger" className="panel-card panel-card-body scroll-mt-20 space-y-3 border-error-200 dark:border-error-500/30">
+        <h2 className="section-title text-error-500">Danger zone</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-gray-600 dark:text-gray-300">{t("settings.requestLogs", { count: logCount })}</p>
-          <button
-            type="button"
-            onClick={() => setConfirmClear(true)}
-            disabled={busy || logCount === 0}
-            className="rounded-lg border border-error-200 px-3 py-2 text-sm font-medium text-error-500 hover:bg-error-50 disabled:opacity-50 dark:border-error-500/30 dark:hover:bg-error-500/10"
-          >
+          <button type="button" onClick={() => setConfirmClear(true)} disabled={busy || logCount === 0} className="btn-danger">
             {t("settings.clearRequestLogs")}
           </button>
         </div>
-      </div>
+      </section>
       <ConfirmDialog open={confirmClear} title="Clear request logs?" body="This deletes every stored call on this computer." confirmLabel="Clear logs" busy={busy} onClose={() => setConfirmClear(false)} onConfirm={onClear} />
     </div>
   );
@@ -339,34 +344,33 @@ function SidebarChoices() {
     saveHiddenNav(next);
   }
   return (
-    <div className="border-t border-gray-100 pt-4 dark:border-gray-800">
-      <p className="text-xs tracking-wide text-gray-500 uppercase">{t("settings.sidebar")}</p>
-      <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">{t("settings.sidebarHint")}</p>
-      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+    <section id="sidebar" className="panel-card panel-card-body scroll-mt-20 space-y-3">
+      <h2 className="section-title">{t("settings.sidebar")}</h2>
+      <p className="hint">{t("settings.sidebarHint")}</p>
+      <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
         {panelNavItems.filter((item) => item.href !== "/settings").map((item) => (
-          <label key={item.href} className="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-100">
-            <input type="checkbox" checked={!hidden.includes(item.href)} onChange={() => toggle(item.href)} />
+          <label key={item.href} className="flex min-h-10 items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-gray-50 dark:hover:bg-white/5">
+            <input type="checkbox" checked={!hidden.includes(item.href)} onChange={() => toggle(item.href)} className="size-4 shrink-0 accent-brand-500" />
             {t(item.nameKey)}
           </label>
         ))}
       </div>
-    </div>
+    </section>
   );
 }
-
 function LanguageChoice() {
   const { locale, setLocale, t } = useI18n();
   return (
-    <div className="border-t border-gray-100 pt-4 dark:border-gray-800">
-      <p className="text-xs tracking-wide text-gray-500 uppercase">{t("settings.language")}</p>
-      <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">{t("settings.languageHint")}</p>
+    <section id="language" className="panel-card panel-card-body scroll-mt-20 space-y-3">
+      <h2 className="section-title">{t("settings.language")}</h2>
+      <p className="hint">{t("settings.languageHint")}</p>
       <select
         aria-label={t("settings.language")}
         value={locale}
         onChange={(event) => {
           if (isLocaleCode(event.target.value)) setLocale(event.target.value);
         }}
-        className="mt-3 h-10 rounded-lg border border-gray-200 bg-white px-2 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
+        className="select w-full sm:max-w-xs"
       >
         {LOCALES.map((item) => (
           <option key={item.code} value={item.code}>
@@ -374,6 +378,6 @@ function LanguageChoice() {
           </option>
         ))}
       </select>
-    </div>
+    </section>
   );
 }

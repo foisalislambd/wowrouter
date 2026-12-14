@@ -4,7 +4,7 @@ import { PageTabs, routeTabs } from "@/components/ui/page-tabs";
 
 export default function RoutingSettingsPage() {
   return (
-    <div>
+    <div className="page-stack">
       <PanelPageHeader title="Routing" />
       <PageTabs tabs={routeTabs} />
       <RoutingSettingsSection />

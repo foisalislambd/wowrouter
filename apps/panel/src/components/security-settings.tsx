@@ -21,12 +21,9 @@ type SecurityStatus = {
   userId: string;
 };
 
-const field =
-  "h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white";
-const button =
-  "rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60";
-const ghost =
-  "rounded-lg border border-gray-200 px-3 py-1.5 text-sm dark:border-gray-700 dark:text-gray-200 disabled:opacity-60";
+const field = "input w-full";
+const button = "btn-primary";
+const ghost = "btn-secondary";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
@@ -207,9 +204,9 @@ export function SecuritySettings() {
 
   if (!status) {
     return (
-      <div className="border-t border-gray-100 pt-4 dark:border-gray-800">
-        <p className="text-xs tracking-wide text-gray-500 uppercase">Security</p>
-        {error ? <p className="mt-2 text-sm text-error-500">{error}</p> : <p className="mt-2 text-sm text-gray-500">Loading…</p>}
+      <div className="space-y-3">
+        <h2 className="section-title">Security</h2>
+        {error ? <p className="text-sm text-error-500">{error}</p> : <p className="hint">Loading…</p>}
       </div>
     );
   }
@@ -217,39 +214,37 @@ export function SecuritySettings() {
   const isAdmin = status.role === "admin";
 
   return (
-    <div className="border-t border-gray-100 pt-4 dark:border-gray-800">
-      <p className="text-xs tracking-wide text-gray-500 uppercase">Security</p>
-      <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
-        Two-factor codes, passkeys, and user accounts with roles. All <strong>off by default</strong>; a panel
-        password must be on first, and only an admin can change these settings. Viewer accounts are read-only,
-        operators can change settings but not security or backups.
+    <div className="space-y-4">
+      <h2 className="section-title">Security</h2>
+      <p className="hint">
+        TOTP, passkeys, role-based users — all <strong>off by default</strong>, panel password required, admin-only changes. Viewers read-only; operators can&apos;t change security/backups.
       </p>
       {!status.passwordOn && (
-        <p className="mt-2 text-sm text-amber-700 dark:text-amber-300">
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
           Set a panel password above before enabling TOTP, passkeys, or user accounts.
         </p>
       )}
       {status.passwordOn && !isAdmin && (
-        <p className="mt-2 text-sm text-gray-500">You are signed in as {status.role}; security settings are read-only for you.</p>
+        <p className="hint">Signed in as {status.role}; security settings are read-only for you.</p>
       )}
-      {error && <p className="mt-2 text-sm text-error-500">{error}</p>}
-      {notice && <p className="mt-2 text-sm text-success-600">{notice}</p>}
+      {error && <p className="text-sm text-error-500">{error}</p>}
+      {notice && <p className="text-sm text-success-600">{notice}</p>}
 
-      <div className="mt-4 space-y-5">
-        <section>
+      <div className="space-y-3">
+        <section className="space-y-3 rounded-xl border border-gray-200 p-3 dark:border-gray-800">
           <p className="text-sm font-medium text-gray-900 dark:text-white">
             Authenticator app (TOTP){" "}
-            <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-500 dark:bg-white/10">
+            <span className="badge">
               {status.totpEnabled ? "On" : "Off"}
             </span>
           </p>
           {!status.totpEnabled && !enroll && (
-            <button className={`${button} mt-2`} disabled={busy || !status.passwordOn || !isAdmin} onClick={startEnroll}>
+            <button className={button} disabled={busy || !status.passwordOn || !isAdmin} onClick={startEnroll}>
               Set up TOTP
             </button>
           )}
           {enroll && (
-            <div className="mt-2 space-y-2">
+            <div className="space-y-2">
               <p className="text-sm text-gray-600 dark:text-gray-300">
                 Secret: <code className="font-mono break-all">{enroll.secret}</code>
               </p>
@@ -274,7 +269,7 @@ export function SecuritySettings() {
             </div>
           )}
           {status.totpEnabled && (
-            <div className="mt-2 flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2">
               <input
                 className={`${field} max-w-52`}
                 type="password"
@@ -297,16 +292,13 @@ export function SecuritySettings() {
           )}
         </section>
 
-        <section>
+        <section className="space-y-3 rounded-xl border border-gray-200 p-3 dark:border-gray-800">
           <p className="text-sm font-medium text-gray-900 dark:text-white">Passkeys</p>
-          <p className="mt-1 text-sm text-gray-500">
-            ES256 passkeys for this host name only — register and sign in using the same name (localhost and
-            127.0.0.1 are different passkeys).
-          </p>
+          <p className="hint">ES256, for this host name only — localhost and 127.0.0.1 are different passkeys.</p>
           {status.passkeys.length > 0 && (
-            <ul className="mt-2 space-y-1">
+            <ul className="divide-y divide-gray-100 dark:divide-gray-800">
               {status.passkeys.map((passkey) => (
-                <li key={passkey.id} className="flex items-center justify-between text-sm text-gray-700 dark:text-gray-200">
+                <li key={passkey.id} className="flex min-h-10 items-center justify-between gap-2 py-1.5 text-sm text-gray-700 dark:text-gray-200">
                   <span>
                     {passkey.name} <span className="text-gray-400">· added {passkey.createdAt.slice(0, 10)}</span>
                   </span>
@@ -317,7 +309,7 @@ export function SecuritySettings() {
               ))}
             </ul>
           )}
-          <div className="mt-2 flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <input
               className={field}
               placeholder="Passkey name (e.g. Laptop)"
@@ -330,19 +322,17 @@ export function SecuritySettings() {
           </div>
         </section>
 
-        <section>
+        <section className="space-y-3 rounded-xl border border-gray-200 p-3 dark:border-gray-800">
           <p className="text-sm font-medium text-gray-900 dark:text-white">Users</p>
-          <p className="mt-1 text-sm text-gray-500">
-            The single panel password always signs in as admin. Extra accounts sign in with their username.
-          </p>
+          <p className="hint">Panel password signs in as admin; extra accounts use their username.</p>
           {status.users.length > 0 && (
-            <ul className="mt-2 space-y-1">
+            <ul className="divide-y divide-gray-100 dark:divide-gray-800">
               {status.users.map((user) => (
-                <li key={user.id} className="flex flex-wrap items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+                <li key={user.id} className="flex min-h-10 flex-wrap items-center gap-2 py-1.5 text-sm text-gray-700 dark:text-gray-200">
                   <span className="font-medium">{user.username}</span>
                   {user.totpEnabled && <span className="text-xs text-gray-400">TOTP on</span>}
                   <select
-                    className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-sm dark:border-gray-700 dark:bg-white/5 dark:text-white"
+                    className="select w-auto"
                     value={user.role}
                     disabled={busy || !isAdmin}
                     onChange={(event) => changeRole(user, event.target.value as Role)}
@@ -358,22 +348,22 @@ export function SecuritySettings() {
               ))}
             </ul>
           )}
-          <div className="mt-2 flex flex-wrap gap-2">
+          <div className="form-grid">
             <input
-              className={`${field} max-w-44`}
+              className={field}
               placeholder="Username"
               value={newUser.username}
               onChange={(event) => setNewUser({ ...newUser, username: event.target.value })}
             />
             <input
-              className={`${field} max-w-44`}
+              className={field}
               type="password"
               placeholder="Password (8+ chars)"
               value={newUser.password}
               onChange={(event) => setNewUser({ ...newUser, password: event.target.value })}
             />
             <select
-              className="h-10 rounded-lg border border-gray-200 bg-white px-2 text-sm dark:border-gray-700 dark:bg-white/5 dark:text-white"
+              className="select w-full"
               value={newUser.role}
               onChange={(event) => setNewUser({ ...newUser, role: event.target.value as Role })}
             >

@@ -145,32 +145,27 @@ export function BackupSettings() {
     });
   }
 
-  const button =
-    "rounded-lg border border-gray-200 px-3 py-1.5 text-sm dark:border-gray-700 dark:text-gray-200 disabled:opacity-60";
+  const button = "btn-secondary";
 
   return (
-    <div className="border-t border-gray-100 pt-4 dark:border-gray-800">
-      <p className="text-xs tracking-wide text-gray-500 uppercase">Backups</p>
-      <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
-        Snapshots of the router database (providers, keys, settings, logs), kept in the data folder.
-        The newest {keep} are kept. A snapshot does not include the secret key file, so encrypted
-        provider keys stay readable only with this data folder. Restoring replaces the database on
-        the <strong>next restart</strong> and needs the panel password turned on; the replaced
-        database is kept as <span className="font-mono text-xs">airoute.db.pre-restore-*</span>.
+    <div className="space-y-4">
+      <h2 className="section-title">Backups</h2>
+      <p className="hint">
+        Database snapshots in the data folder (newest {keep} kept), without the secret key file. Restore applies on the <strong>next restart</strong> and needs the panel password on.
       </p>
       {restorePending && (
-        <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
           A restore is staged and will replace the database on the next restart.
         </p>
       )}
-      {error && <p className="mt-2 text-sm text-error-500">{error}</p>}
-      {notice && <p className="mt-2 text-sm text-success-600">{notice}</p>}
-      <div className="mt-3 flex flex-wrap gap-2">
+      {error && <p className="text-sm text-error-500">{error}</p>}
+      {notice && <p className="text-sm text-success-600">{notice}</p>}
+      <div className="flex flex-wrap gap-2">
         <button
           type="button"
           onClick={onCreate}
           disabled={busy}
-          className="rounded-lg bg-brand-500 px-3 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60"
+          className="btn-primary"
         >
           Create snapshot
         </button>
@@ -189,14 +184,14 @@ export function BackupSettings() {
           }}
         />
       </div>
-      <div className="mt-3 space-y-2">
+      <div className="space-y-2">
         {loaded && backups.length === 0 && (
-          <p className="text-sm text-gray-500">No snapshots yet.</p>
+          <p className="empty-state">No snapshots yet.</p>
         )}
         {backups.map((backup) => (
           <div
             key={backup.id}
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 px-3 py-2 dark:border-gray-700"
+            className="flex min-h-10 flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 px-3 py-2 dark:border-gray-800"
           >
             <div className="min-w-0 text-sm">
               <p className="font-medium text-gray-900 dark:text-white">
@@ -218,7 +213,7 @@ export function BackupSettings() {
                 type="button"
                 onClick={() => setDeleteTarget(backup)}
                 disabled={busy}
-                className="rounded-lg border border-error-200 px-3 py-1.5 text-sm text-error-500 hover:bg-error-50 disabled:opacity-60 dark:border-error-500/30 dark:hover:bg-error-500/10"
+                className="btn-ghost text-error-500"
               >
                 Delete
               </button>

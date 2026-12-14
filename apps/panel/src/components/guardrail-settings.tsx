@@ -9,10 +9,8 @@ import {
 } from "@/lib/api";
 import { useEffect, useState } from "react";
 
-const field =
-  "h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white";
-const area =
-  "w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-mono text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white";
+const field = "input mt-1 w-full";
+const area = "textarea mt-1 w-full font-mono text-xs";
 
 type Scope = "global" | "keys" | "combos";
 
@@ -28,11 +26,11 @@ function Check({
   onChange: (next: boolean) => void;
 }) {
   return (
-    <label className="flex items-start gap-2 text-sm text-gray-900 dark:text-white">
-      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="mt-0.5" />
+    <label className="flex min-h-10 items-start gap-2 rounded-lg px-2 py-2 text-sm hover:bg-gray-50 dark:hover:bg-white/5">
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="mt-0.5 size-4 shrink-0 accent-brand-500" />
       <span>
         {label}
-        <span className="block text-gray-600 dark:text-gray-300">{hint}</span>
+        <span className="hint block">{hint}</span>
       </span>
     </label>
   );
@@ -120,7 +118,7 @@ export function GuardrailSettingsSection() {
   if (!config) {
     return (
       <section className="space-y-3">
-        <h2 className="text-base font-semibold text-gray-900 dark:text-white">Guardrails</h2>
+        <h2 className="section-title">Guardrails</h2>
         <p className="text-sm text-gray-600 dark:text-gray-300">{error || "Loading guardrail settings…"}</p>
       </section>
     );
@@ -129,17 +127,14 @@ export function GuardrailSettingsSection() {
   const set = (patch: Partial<GuardrailConfig>) => setConfig({ ...config, ...patch });
 
   return (
-    <section className="space-y-3">
-      <h2 className="text-base font-semibold text-gray-900 dark:text-white">Guardrails</h2>
-      <p className="text-sm text-gray-600 dark:text-gray-300">
-        Mask PII and credentials in requests and responses, and flag or block prompt injection.
-        Masking is off until you turn it on; injection detection only warns unless you choose block.
-      </p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-sm text-gray-900 dark:text-white">
+    <section className="space-y-4">
+      <h2 className="section-title">Guardrails</h2>
+      <p className="hint">Mask PII/credentials and flag or block prompt injection. Masking off until enabled; injection warns unless set to block.</p>
+      <div className="form-grid">
+        <label className="label block">
           Applies to
           <select
-            className={field}
+            className="select mt-1 w-full"
             value={scope}
             onChange={(event) => {
               const next = event.target.value as Scope;
@@ -153,11 +148,11 @@ export function GuardrailSettingsSection() {
           </select>
         </label>
         {scope !== "global" && (
-          <label className="text-sm text-gray-900 dark:text-white">
+          <label className="label block">
             {scope === "keys" ? "Router key id" : "Combo name"}
             <span className="flex gap-2">
               <input className={field} value={scopeId} onChange={(event) => setScopeId(event.target.value)} />
-              <button type="button" className="shrink-0 rounded-lg border border-gray-200 px-3 text-sm dark:border-gray-700" onClick={() => void load(scope, scopeId)}>
+              <button type="button" className="btn-secondary mt-1 shrink-0" onClick={() => void load(scope, scopeId)}>
                 Load
               </button>
             </span>
@@ -165,32 +160,34 @@ export function GuardrailSettingsSection() {
         )}
       </div>
 
-      <div className="space-y-3 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
+      <div className="space-y-3">
+        <div className="grid gap-1 sm:grid-cols-2">
         <Check label="Guardrails enabled" hint="Master switch for this scope." checked={config.enabled} onChange={(v) => set({ enabled: v })} />
-        <Check label="Mask PII in requests" hint="Emails, cards (Luhn-checked), SSN, CPF/CNPJ, BR phones are redacted before the provider sees them." checked={config.maskPiiRequest} onChange={(v) => set({ maskPiiRequest: v })} />
+        <Check label="Mask PII in requests" hint="Emails, cards, SSN, CPF/CNPJ, BR phones redacted before the provider." checked={config.maskPiiRequest} onChange={(v) => set({ maskPiiRequest: v })} />
         <Check label="Mask PII in responses" hint="Buffers streamed replies until the upstream finishes." checked={config.maskPiiResponse} onChange={(v) => set({ maskPiiResponse: v })} />
-        <Check label="Mask credentials in requests" hint="Known API-key shapes, private keys, JWTs, connection strings, labelled secrets." checked={config.maskCredentialsRequest} onChange={(v) => set({ maskCredentialsRequest: v })} />
+        <Check label="Mask credentials in requests" hint="API keys, private keys, JWTs, connection strings, labelled secrets." checked={config.maskCredentialsRequest} onChange={(v) => set({ maskCredentialsRequest: v })} />
         <Check label="Mask credentials in responses" hint="Buffers streamed replies until the upstream finishes." checked={config.maskCredentialsResponse} onChange={(v) => set({ maskCredentialsResponse: v })} />
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="text-sm text-gray-900 dark:text-white">
+        </div>
+        <div className="form-grid">
+          <label className="label block">
             Prompt injection
-            <select className={field} value={config.injectionMode} onChange={(event) => set({ injectionMode: event.target.value as GuardrailConfig["injectionMode"] })}>
+            <select className="select mt-1 w-full" value={config.injectionMode} onChange={(event) => set({ injectionMode: event.target.value as GuardrailConfig["injectionMode"] })}>
               <option value="off">Off</option>
               <option value="warn">Warn (flag header only)</option>
               <option value="log">Log</option>
               <option value="block">Block matching requests</option>
             </select>
           </label>
-          <label className="text-sm text-gray-900 dark:text-white">
+          <label className="label block">
             Block threshold
-            <select className={field} value={config.injectionThreshold} onChange={(event) => set({ injectionThreshold: event.target.value as GuardrailConfig["injectionThreshold"] })}>
+            <select className="select mt-1 w-full" value={config.injectionThreshold} onChange={(event) => set({ injectionThreshold: event.target.value as GuardrailConfig["injectionThreshold"] })}>
               <option value="high">High severity only</option>
               <option value="medium">Medium and above</option>
               <option value="low">Low and above</option>
             </select>
           </label>
         </div>
-        <label className="block text-sm text-gray-900 dark:text-white">
+        <label className="label block">
           Custom injection patterns (one regex per line, high severity)
           <textarea className={area} rows={3} value={patterns} onChange={(event) => setPatterns(event.target.value)} />
         </label>
@@ -198,14 +195,14 @@ export function GuardrailSettingsSection() {
 
       {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
       {notice && <p className="text-sm text-emerald-600 dark:text-emerald-400">{notice}</p>}
-      <button type="button" disabled={busy} onClick={() => void onSave()} className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+      <button type="button" disabled={busy} onClick={() => void onSave()} className="btn-primary">
         {busy ? "Saving…" : "Save guardrails"}
       </button>
 
-      <div className="space-y-2 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
-        <p className="text-sm font-medium text-gray-900 dark:text-white">Preview masking</p>
+      <div className="space-y-2 rounded-xl border border-gray-200 p-3 dark:border-gray-800">
+        <p className="section-title">Preview masking</p>
         <textarea className={area} rows={2} value={previewText} onChange={(event) => setPreviewText(event.target.value)} placeholder="Paste text with an email or API key…" />
-        <button type="button" onClick={() => void onPreview()} className="rounded-lg border border-gray-200 px-3 py-1.5 text-sm dark:border-gray-700">
+        <button type="button" onClick={() => void onPreview()} className="btn-secondary">
           Preview
         </button>
         {preview && <pre className="whitespace-pre-wrap rounded-lg bg-gray-50 p-2 font-mono text-sm dark:bg-white/5">{preview}</pre>}

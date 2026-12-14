@@ -11,18 +11,32 @@ export function ThemeToggle() {
   );
 
   if (!mounted) {
-    return <div className="h-9 w-9 shrink-0 rounded-lg border border-gray-200 dark:border-gray-800" aria-hidden />;
+    return <div className="icon-btn" aria-hidden />;
   }
 
   const isDark = resolvedTheme === "dark";
+  const label = isDark ? "Switch to light mode" : "Switch to dark mode";
   return (
     <button
       type="button"
       onClick={() => setTheme(isDark ? "light" : "dark")}
-      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gray-200 text-gray-600 transition hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/30 dark:border-gray-800 dark:text-gray-400 dark:hover:bg-white/5"
-      aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+      className="icon-btn relative overflow-hidden"
+      aria-label={label}
+      aria-pressed={isDark}
+      title={label}
     >
-      {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+      <Sun
+        aria-hidden
+        className={`absolute h-4 w-4 transition-all duration-300 motion-reduce:transition-none ${
+          isDark ? "rotate-0 scale-100 opacity-100" : "-rotate-90 scale-50 opacity-0"
+        }`}
+      />
+      <Moon
+        aria-hidden
+        className={`absolute h-4 w-4 transition-all duration-300 motion-reduce:transition-none ${
+          isDark ? "rotate-90 scale-50 opacity-0" : "rotate-0 scale-100 opacity-100"
+        }`}
+      />
     </button>
   );
 }

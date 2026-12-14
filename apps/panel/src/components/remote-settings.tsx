@@ -8,12 +8,9 @@ import {
 } from "@/lib/api";
 import { useEffect, useState } from "react";
 
-const field =
-  "h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white";
-const button =
-  "rounded-lg bg-brand-500 px-3 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60";
-const ghost =
-  "rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5";
+const field = "input mt-1 w-full";
+const button = "btn-primary";
+const ghost = "btn-secondary";
 
 /**
  * Remote use: non-loopback bind state, tunnels (cloudflared / tailscale /
@@ -68,15 +65,13 @@ export function RemoteSettingsSection() {
     });
 
   return (
-    <div className="border-t border-gray-100 pt-4 dark:border-gray-800">
-      <p className="text-xs tracking-wide text-gray-500 uppercase">Remote use</p>
-      <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
-        Off by default. A tunnel publishes this panel and API to anyone with the URL — keep the panel
-        password on, use router API keys for clients, and stop the tunnel when you are done. Tailscale
-        serve stays inside your tailnet; cloudflared and ngrok quick tunnels are public.
+    <div className="space-y-4">
+      <h2 className="section-title">Remote</h2>
+      <p className="hint">
+        Off by default. Tunnels publish panel + API to anyone with the URL (Tailscale stays in your tailnet) — password on, stop when done.
       </p>
       {status && (
-        <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
+        <p className="hint">
           Listening on <span className="font-mono">{status.addr}</span> ({status.bind}) · panel password{" "}
           {status.panelPassword ? "on" : "off"} · {status.routerKeys} router key(s). For a LAN bind, restart
           with <span className="font-mono">-allow-remote --addr 0.0.0.0:8787</span> (password + key required).
@@ -84,11 +79,11 @@ export function RemoteSettingsSection() {
       )}
       {error && <p className="mt-2 text-sm text-error-500">{error}</p>}
       {notice && <p className="mt-2 text-sm text-gray-700 dark:text-gray-200">{notice}</p>}
-      <div className="mt-3 space-y-2">
+      <div className="space-y-2">
         {(status?.tunnels ?? []).map((tunnel) => (
           <div
             key={tunnel.provider}
-            className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 p-3 dark:border-gray-700"
+            className="flex min-h-10 flex-wrap items-center gap-2 rounded-xl border border-gray-200 p-3 dark:border-gray-800"
           >
             <span className="text-sm font-medium text-gray-900 dark:text-white">{tunnel.provider}</span>
             <span className="text-sm text-gray-600 dark:text-gray-300">
@@ -136,13 +131,10 @@ export function RemoteSettingsSection() {
           </div>
         ))}
       </div>
-      <div className="mt-4 space-y-2">
-        <p className="text-sm font-medium text-gray-900 dark:text-white">Config sync</p>
-        <p className="text-sm text-gray-600 dark:text-gray-300">
-          Export an encrypted bundle (settings, combos, provider on/off and base URLs, skills, bookmarks,
-          webhook URLs) and import it on another machine. Provider keys, OAuth tokens, router keys and
-          webhook secrets are never included.
-        </p>
+      <div className="space-y-3 border-t border-gray-100 pt-4 dark:border-gray-800">
+        <p className="section-title">Config sync</p>
+        <p className="hint">Encrypted settings bundle for another machine. Keys, tokens and secrets are never included.</p>
+        <label className="label block sm:max-w-md">Sync passphrase
         <input
           type="password"
           value={passphrase}
@@ -150,6 +142,7 @@ export function RemoteSettingsSection() {
           placeholder="Sync passphrase (8+ characters)"
           className={field}
         />
+        </label>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={button} disabled={busy || passphrase.length < 8} onClick={onExport}>
             Export bundle

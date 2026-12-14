@@ -28,9 +28,13 @@ function ModalityList({ value }: { value: string }) {
       {entries(value).map((item) => {
         const Icon = item.icon;
         return (
-          <span key={item.name} title={item.label} className="inline-flex text-gray-500 dark:text-gray-300">
-            <Icon className="h-3.5 w-3.5" />
-            <span className="sr-only">{item.label}</span>
+          <span
+            key={item.name}
+            title={item.label}
+            className="inline-flex items-center gap-1 rounded-full bg-gray-50 px-1.5 py-0.5 text-[11px] font-medium text-gray-600 dark:bg-white/5 dark:text-gray-300"
+          >
+            <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
+            {item.label}
           </span>
         );
       })}

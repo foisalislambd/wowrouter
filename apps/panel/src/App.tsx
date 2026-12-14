@@ -146,7 +146,12 @@ function AuthGate({ children }: { children: ReactNode }) {
   }, []);
 
   if (!ready) {
-    return <p className="p-6 text-sm text-gray-500">{t("common.loading")}</p>;
+    return (
+      <div className="panel-shell flex min-h-dvh items-center justify-center gap-2.5 p-6" role="status">
+        <span className="spinner" aria-hidden />
+        <p className="text-sm text-gray-500 dark:text-gray-400">{t("common.loading")}</p>
+      </div>
+    );
   }
   if (locked) {
     return <LoginPage onSuccess={() => setLocked(false)} />;
