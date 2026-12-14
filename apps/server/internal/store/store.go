@@ -419,6 +419,41 @@ func (s *Store) syncCatalog() error {
 	}
 	defer tx.Rollback()
 
+	providerStmt, err := tx.Prepare(`
+INSERT INTO providers (slug, display_name, protocol, base_url, key_optional, updated_at)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(slug) DO UPDATE SET
+  display_name = excluded.display_name,
+  protocol = excluded.protocol,
+  key_optional = excluded.key_optional,
+  base_url = CASE WHEN providers.base_url = '' THEN excluded.base_url ELSE providers.base_url END`)
+	if err != nil {
+		return err
+	}
+	defer providerStmt.Close()
+	modelStmt, err := tx.Prepare(`
+INSERT INTO models (
+  id, provider_slug, upstream_id, display_name, description,
+  context_window, max_output_tokens, input_usd_per_million, output_usd_per_million,
+  knowledge_cutoff, reasoning, kind, inputs, outputs, active
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+ON CONFLICT(id) DO UPDATE SET
+  display_name = excluded.display_name,
+  description = excluded.description,
+  context_window = excluded.context_window,
+  max_output_tokens = excluded.max_output_tokens,
+  input_usd_per_million = excluded.input_usd_per_million,
+  output_usd_per_million = excluded.output_usd_per_million,
+  knowledge_cutoff = excluded.knowledge_cutoff,
+  reasoning = excluded.reasoning,
+  kind = excluded.kind,
+  inputs = excluded.inputs,
+  outputs = excluded.outputs`)
+	if err != nil {
+		return err
+	}
+	defer modelStmt.Close()
+
 	now := time.Now().UTC().Format(time.RFC3339)
 	for _, provider := range catalog.All() {
 		if nodeSlugs[provider.Slug] {
@@ -428,14 +463,7 @@ func (s *Store) syncCatalog() error {
 		if provider.KeyOptional {
 			optional = 1
 		}
-		if _, err := tx.Exec(`
-INSERT INTO providers (slug, display_name, protocol, base_url, key_optional, updated_at)
-VALUES (?, ?, ?, ?, ?, ?)
-ON CONFLICT(slug) DO UPDATE SET
-  display_name = excluded.display_name,
-  protocol = excluded.protocol,
-  key_optional = excluded.key_optional,
-  base_url = CASE WHEN providers.base_url = '' THEN excluded.base_url ELSE providers.base_url END`,
+		if _, err := providerStmt.Exec(
 			provider.Slug, provider.DisplayName, provider.Protocol, provider.DefaultBaseURL, optional, now); err != nil {
 			return err
 		}
@@ -470,24 +498,7 @@ ON CONFLICT(slug) DO UPDATE SET
 				kind = catalog.KindChat
 			}
 			inputs, outputs := catalog.Modalities(model.UpstreamID, kind)
-			if _, err := tx.Exec(`
-INSERT INTO models (
-  id, provider_slug, upstream_id, display_name, description,
-  context_window, max_output_tokens, input_usd_per_million, output_usd_per_million,
-  knowledge_cutoff, reasoning, kind, inputs, outputs, active
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-ON CONFLICT(id) DO UPDATE SET
-  display_name = excluded.display_name,
-  description = excluded.description,
-  context_window = excluded.context_window,
-  max_output_tokens = excluded.max_output_tokens,
-  input_usd_per_million = excluded.input_usd_per_million,
-  output_usd_per_million = excluded.output_usd_per_million,
-  knowledge_cutoff = excluded.knowledge_cutoff,
-  reasoning = excluded.reasoning,
-  kind = excluded.kind,
-  inputs = excluded.inputs,
-  outputs = excluded.outputs`,
+			if _, err := modelStmt.Exec(
 				id, provider.Slug, model.UpstreamID, model.DisplayName, model.Description,
 				model.ContextWindow, model.MaxOutputTokens, model.InputUSDPerMillion, model.OutputUSDPerMillion,
 				model.KnowledgeCutoff, reasoning, kind, inputs, outputs); err != nil {
@@ -511,17 +522,17 @@ ON CONFLICT(id) DO UPDATE SET
 }
 
 func (s *Store) refreshModalities() error {
-	rows, err := s.db.Query(`SELECT id, upstream_id, kind FROM models WHERE modalities_explicit = 0`)
+	rows, err := s.db.Query(`SELECT id, upstream_id, kind, inputs, outputs FROM models WHERE modalities_explicit = 0`)
 	if err != nil {
 		return err
 	}
 	type row struct {
-		id, upstream, kind string
+		id, upstream, kind, inputs, outputs string
 	}
 	var items []row
 	for rows.Next() {
 		var item row
-		if err := rows.Scan(&item.id, &item.upstream, &item.kind); err != nil {
+		if err := rows.Scan(&item.id, &item.upstream, &item.kind, &item.inputs, &item.outputs); err != nil {
 			rows.Close()
 			return err
 		}
@@ -532,13 +543,29 @@ func (s *Store) refreshModalities() error {
 		return err
 	}
 	rows.Close()
+	// One transaction + prepared statement: per-row autocommit updates over
+	// the whole catalog made every store.Open (and every test) crawl,
+	// especially under the race detector.
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.Prepare(`UPDATE models SET inputs = ?, outputs = ? WHERE id = ?`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
 	for _, item := range items {
 		inputs, outputs := catalog.Modalities(item.upstream, item.kind)
-		if _, err := s.db.Exec(`UPDATE models SET inputs = ?, outputs = ? WHERE id = ?`, inputs, outputs, item.id); err != nil {
+		if inputs == item.inputs && outputs == item.outputs {
+			continue
+		}
+		if _, err := stmt.Exec(inputs, outputs, item.id); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (s *Store) refreshFacts() error {
@@ -565,6 +592,16 @@ func (s *Store) refreshFacts() error {
 		return err
 	}
 	rows.Close()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.Prepare(`UPDATE models SET context_window = ?, max_output_tokens = ?, input_usd_per_million = ?, output_usd_per_million = ? WHERE id = ?`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
 	for _, item := range items {
 		facts := catalog.LookupFacts(item.upstream)
 		context, maxOut, input, output := item.context, item.maxOutput, item.input, item.output
@@ -583,12 +620,11 @@ func (s *Store) refreshFacts() error {
 		if context == item.context && maxOut == item.maxOutput && input == item.input && output == item.output {
 			continue
 		}
-		if _, err := s.db.Exec(`UPDATE models SET context_window = ?, max_output_tokens = ?, input_usd_per_million = ?, output_usd_per_million = ? WHERE id = ?`,
-			context, maxOut, input, output, item.id); err != nil {
+		if _, err := stmt.Exec(context, maxOut, input, output, item.id); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (s *Store) ListProviders() ([]Provider, error) {
