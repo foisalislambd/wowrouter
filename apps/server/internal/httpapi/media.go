@@ -18,7 +18,7 @@ import (
 )
 
 func (s *Server) gatewayImages(w http.ResponseWriter, r *http.Request) {
-	keyID, ok := s.authorize(w, r)
+	keyID, ok := s.authorizeScope(w, r, "media")
 	if !ok {
 		return
 	}
@@ -26,7 +26,7 @@ func (s *Server) gatewayImages(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) gatewayVideos(w http.ResponseWriter, r *http.Request) {
-	keyID, ok := s.authorize(w, r)
+	keyID, ok := s.authorizeScope(w, r, "media")
 	if !ok {
 		return
 	}
@@ -66,6 +66,17 @@ func (s *Server) proxyMedia(w http.ResponseWriter, r *http.Request, source, keyI
 	}
 	if err != nil {
 		s.failChat(w, source, keyID, req.Model, http.StatusInternalServerError, "server_error", "internal_error", err.Error(), started)
+		return
+	}
+	if err := s.checkKeyModelProvider(keyID, req.Model, route.Model.ProviderSlug); err != nil {
+		status := http.StatusForbidden
+		code := "model_not_allowed"
+		if errors.Is(err, store.ErrKeyRateLimit) {
+			status, code = http.StatusTooManyRequests, "rate_limit_exceeded"
+		} else if errors.Is(err, store.ErrKeyProviderNotAllowed) {
+			code = "provider_not_allowed"
+		}
+		s.failChat(w, source, keyID, req.Model, status, "permission_error", code, err.Error(), started)
 		return
 	}
 	kind := route.Model.Kind

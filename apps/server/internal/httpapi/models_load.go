@@ -44,8 +44,7 @@ func (s *Server) loadProviderModels(w http.ResponseWriter, r *http.Request) {
 		apiKey = strings.TrimSpace(*body.APIKey)
 	}
 	apiKey = providerCredential(slug, apiKey)
-	def, known := catalog.BySlug(slug)
-	if apiKey == "" && (!known || !def.KeyOptional) {
+	if apiKey == "" && !s.providerKeyOptional(slug) {
 		writeAPIError(w, http.StatusBadRequest, credentialMissingMessage(slug))
 		return
 	}

@@ -315,25 +315,28 @@ export default function PlaygroundPage() {
   const orderedChats = [...chats].sort((a, b) => b.updatedAt - a.updatedAt);
 
   return (
-    <div className="relative flex min-h-0 flex-1 bg-white dark:bg-gray-900">
+    <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-white dark:bg-gray-900">
       {historyOpen && <button type="button" aria-label="Close chat history" className="absolute inset-0 z-20 bg-gray-900/30 sm:hidden" onClick={() => setHistoryOpen(false)} />}
-      <aside className={`${historyOpen ? "flex" : "hidden"} absolute inset-y-0 left-0 z-30 w-64 flex-col border-r border-gray-200 bg-gray-50 sm:static dark:border-gray-800 dark:bg-gray-900`}>
+      <aside className={`${historyOpen ? "flex" : "hidden"} absolute inset-y-0 left-0 z-30 w-72 max-w-[85vw] shrink-0 flex-col border-r border-gray-200 bg-gray-50 shadow-xl sm:static sm:w-64 sm:shadow-none dark:border-gray-800 dark:bg-gray-900`}>
         <div className="flex h-14 shrink-0 items-center justify-between border-b border-gray-200 px-3 dark:border-gray-800">
           <span className="text-sm font-medium text-gray-900 dark:text-white">Chats</span>
-          <button type="button" onClick={() => setHistoryOpen(false)} className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-200/70 dark:hover:bg-white/10" aria-label="Hide chat history">
+          <button type="button" onClick={() => setHistoryOpen(false)} className="btn-ghost flex h-9 w-9 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-200/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 dark:hover:bg-white/10" aria-label="Hide chat history">
             <PanelLeft className="h-4 w-4" />
           </button>
         </div>
         <div className="panel-scrollbar min-h-0 flex-1 overflow-y-auto p-2">
           {orderedChats.length === 0 ? (
-            <p className="px-2 py-6 text-center text-xs text-gray-500">Send a message and it will show up here.</p>
+            <div className="empty-state px-3 py-8 text-center">
+              <p className="text-sm font-medium text-gray-700 dark:text-gray-200">No chats yet</p>
+              <p className="hint mt-1 text-xs text-gray-500">Send a message and it will show up here.</p>
+            </div>
           ) : (
             orderedChats.map((chat) => (
               <div key={chat.id} className={`group mb-1 flex items-center rounded-lg ${chat.id === activeId ? "bg-white shadow-sm dark:bg-white/10" : "hover:bg-white/70 dark:hover:bg-white/5"}`}>
-                <button type="button" onClick={() => openChat(chat)} className="min-w-0 flex-1 truncate px-2.5 py-2 text-left text-sm text-gray-800 dark:text-gray-100">
+                <button type="button" onClick={() => openChat(chat)} className="min-h-10 min-w-0 flex-1 truncate rounded-lg px-2.5 py-2 text-left text-sm text-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 dark:text-gray-100">
                   {chat.title || "New chat"}
                 </button>
-                <button type="button" onClick={() => deleteChat(chat.id)} className="mr-1 hidden h-7 w-7 shrink-0 items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-error-500 group-hover:flex dark:hover:bg-white/10" aria-label={`Delete ${chat.title}`}>
+                <button type="button" onClick={() => deleteChat(chat.id)} className="mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-error-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 sm:hidden sm:group-hover:flex dark:hover:bg-white/10" aria-label={`Delete ${chat.title}`}>
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -341,14 +344,14 @@ export default function PlaygroundPage() {
           )}
         </div>
       </aside>
-      <div className="relative flex min-h-0 flex-1 flex-col">
-      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-gray-200 px-3 dark:border-gray-800">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="toolbar flex h-14 shrink-0 items-center gap-2 border-b border-gray-200 px-3 sm:px-4 dark:border-gray-800">
         <button
           type="button"
           onClick={() => setHistoryOpen((current) => !current)}
           aria-pressed={historyOpen}
           aria-label={historyOpen ? "Hide chat history" : "Show chat history"}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/10"
+          className="btn-ghost flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-gray-600 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 dark:text-gray-300 dark:hover:bg-white/10"
         >
           <PanelLeft className="h-4 w-4" />
         </button>
@@ -356,10 +359,11 @@ export default function PlaygroundPage() {
         <button
           type="button"
           onClick={startNewChat}
-          className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-lg border border-gray-200 px-3 text-sm text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5"
+          aria-label="New chat"
+          className="btn-secondary ml-auto inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-gray-200 px-3 text-sm font-medium text-gray-700 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5"
         >
           <Plus className="h-4 w-4" />
-          New chat
+          <span className="hidden sm:inline">New chat</span>
         </button>
       </div>
 
@@ -369,27 +373,29 @@ export default function PlaygroundPage() {
           const el = event.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
         }}
-        className="panel-scrollbar min-h-0 flex-1 overflow-y-auto pb-20"
+        className="panel-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain pb-28 sm:pb-32"
       >
         {loadError ? (
-          <p className="px-6 py-8 text-sm text-error-500">{loadError}</p>
+          <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6">
+            <p className="empty-state panel-card panel-card-body text-sm text-error-500" role="alert">{loadError}</p>
+          </div>
         ) : models.length === 0 ? (
-          <div className="flex h-full items-center justify-center px-6 text-center text-sm text-gray-500">
-            <p>
-              No active models yet.{" "}
-              <Link to="/providers" className="font-medium text-brand-600">
-                Open a provider
-              </Link>{" "}
-              and turn a model on.
-            </p>
+          <div className="flex h-full items-center justify-center px-4 sm:px-6">
+            <div className="empty-state panel-card panel-card-body max-w-md text-center">
+              <p className="text-sm font-medium text-gray-900 dark:text-white">No active models yet</p>
+              <p className="hint mt-1 text-xs text-gray-500">
+                <Link to="/providers" className="font-medium text-brand-600 hover:underline dark:text-brand-400">Open a provider</Link>{" "}
+                and turn a model on.
+              </p>
+            </div>
           </div>
         ) : messages.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-            <p className="text-lg font-medium text-gray-900 dark:text-white">{selected ? selected.displayName : "Choose a model"}</p>
-            <p className="mt-1 text-sm text-gray-500">{selected ? names[selected.providerSlug] || selected.providerSlug : "Turn a model on, then send a message."}</p>
+          <div className="flex h-full flex-col items-center justify-center px-4 text-center sm:px-6">
+            <p className="max-w-full truncate text-lg font-semibold text-gray-900 dark:text-white">{selected ? selected.displayName : "Choose a model"}</p>
+            <p className="hint mt-1 max-w-full truncate text-xs text-gray-500">{selected ? names[selected.providerSlug] || selected.providerSlug : "Turn a model on, then send a message."}</p>
           </div>
         ) : (
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-6">
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-6 sm:gap-6 sm:px-6">
             {messages.map((message, index) => (
               <MessageBubble
                 key={message.id}
@@ -407,9 +413,9 @@ export default function PlaygroundPage() {
           event.preventDefault();
           void send();
         }}
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-4"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-white via-white/90 to-transparent px-3 pt-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-4 dark:from-gray-900 dark:via-gray-900/90"
       >
-        <div className="pointer-events-auto mx-auto w-full max-w-3xl rounded-3xl border border-gray-200 bg-white px-2 py-1.5 shadow-lg dark:border-gray-700 dark:bg-gray-900">
+        <div className="pointer-events-auto mx-auto w-full max-w-3xl rounded-3xl border border-gray-200 bg-white px-2 py-1.5 shadow-lg transition focus-within:border-brand-400 focus-within:ring-2 focus-within:ring-brand-500/25 dark:border-gray-700 dark:bg-gray-900">
           {files.length > 0 && (
             <div className="mb-1.5 flex flex-wrap gap-2 px-1 pt-1">
               {files.map((file) => (
@@ -438,7 +444,7 @@ export default function PlaygroundPage() {
             </div>
           )}
           <div className="flex items-end gap-1">
-            <label className="mb-0.5 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 dark:hover:bg-white/10" title="Attach">
+            <label className="btn-ghost mb-0.5 flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 focus-within:ring-2 focus-within:ring-brand-500/40 dark:hover:bg-white/10" title="Attach">
               <Paperclip className="h-4 w-4" />
               <span className="sr-only">Attach</span>
               <input
@@ -463,17 +469,17 @@ export default function PlaygroundPage() {
               }}
               rows={1}
               placeholder={decisionKind ? "State to decide, or JSON with state and questions" : mediaKind ? "Describe what to generate" : "Message"}
-              className="max-h-32 min-h-8 w-full resize-none bg-transparent px-1 py-1.5 text-sm leading-5 text-gray-900 outline-none placeholder:text-gray-400 dark:text-white"
+              className="textarea max-h-32 min-h-9 w-full min-w-0 resize-none bg-transparent px-1 py-2 text-base leading-5 text-gray-900 outline-none placeholder:text-gray-400 sm:text-sm dark:text-white"
             />
             {busy ? (
-              <button type="button" onClick={stop} className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-900 text-white dark:bg-white dark:text-gray-900" aria-label="Stop">
+              <button type="button" onClick={stop} className="btn-secondary mb-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-900 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 dark:bg-white dark:text-gray-900" aria-label="Stop">
                 <Square className="h-3.5 w-3.5 fill-current" />
               </button>
             ) : (
               <button
                 type="submit"
                 disabled={!modelId || (!prompt.trim() && files.length === 0)}
-                className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-500 text-white hover:bg-brand-600 disabled:opacity-40"
+                className="btn-primary mb-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-500 text-white hover:bg-brand-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 disabled:opacity-40"
                 aria-label="Send"
               >
                 <ArrowUp className="h-4 w-4" />
@@ -481,6 +487,7 @@ export default function PlaygroundPage() {
             )}
           </div>
         </div>
+        <p className="hint pointer-events-none mx-auto mt-1.5 hidden w-full max-w-3xl text-center text-[11px] text-gray-400 sm:block">Enter to send · Shift+Enter for a new line</p>
       </form>
       </div>
     </div>
@@ -491,7 +498,7 @@ function MessageBubble({ message, pending, onFormat }: { message: ChatMessage; p
   if (message.role === "user") {
     return (
       <div className="flex justify-end">
-        <div className="max-w-[85%] space-y-2">
+        <div className="min-w-0 max-w-[88%] space-y-2 sm:max-w-[75%]">
           {message.files.length > 0 && (
             <div className="flex flex-wrap justify-end gap-2">
               {message.files.map((file) =>
@@ -505,7 +512,7 @@ function MessageBubble({ message, pending, onFormat }: { message: ChatMessage; p
               )}
             </div>
           )}
-          {message.text && <div className="rounded-2xl bg-gray-100 px-4 py-2.5 text-sm text-gray-900 dark:bg-white/10 dark:text-white">{message.text}</div>}
+          {message.text && <div className="rounded-2xl rounded-br-md bg-gray-100 px-4 py-2.5 text-sm leading-6 whitespace-pre-wrap break-words text-gray-900 dark:bg-white/10 dark:text-white">{message.text}</div>}
         </div>
       </div>
     );
@@ -520,24 +527,24 @@ function MessageBubble({ message, pending, onFormat }: { message: ChatMessage; p
   };
 
   return (
-    <div className="min-w-0">
-      <div className="mb-2 inline-flex rounded-lg border border-gray-200 p-0.5 text-xs dark:border-gray-700">
-        <button type="button" onClick={() => onFormat("markdown")} className={`rounded-md px-2 py-1 ${message.format === "markdown" ? "bg-gray-900 text-white dark:bg-white dark:text-gray-900" : "text-gray-500"}`}>
+    <div className="min-w-0 break-words">
+      <div className="toolbar mb-2 inline-flex rounded-lg border border-gray-200 p-0.5 text-xs dark:border-gray-700">
+        <button type="button" aria-pressed={message.format === "markdown"} onClick={() => onFormat("markdown")} className={`btn-ghost min-h-8 rounded-md px-2.5 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 ${message.format === "markdown" ? "bg-gray-900 text-white dark:bg-white dark:text-gray-900" : "text-gray-500"}`}>
           Markdown
         </button>
-        <button type="button" onClick={() => onFormat("json")} className={`rounded-md px-2 py-1 ${message.format === "json" ? "bg-gray-900 text-white dark:bg-white dark:text-gray-900" : "text-gray-500"}`}>
+        <button type="button" aria-pressed={message.format === "json"} onClick={() => onFormat("json")} className={`btn-ghost min-h-8 rounded-md px-2.5 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 ${message.format === "json" ? "bg-gray-900 text-white dark:bg-white dark:text-gray-900" : "text-gray-500"}`}>
           JSON
         </button>
       </div>
-      {message.error ? <p className="text-sm text-error-500">{message.error}</p> : null}
+      {message.error ? <p className="mb-2 rounded-lg bg-error-50 px-3 py-2 text-sm break-all text-error-500 dark:bg-error-500/10" role="alert">{message.error}</p> : null}
       {message.format === "json" ? (
-        <pre className="max-h-[32rem] overflow-auto rounded-xl bg-gray-50 p-3 font-mono text-xs leading-5 text-gray-800 dark:bg-white/5 dark:text-gray-100">{JSON.stringify(message.request ?? payload, null, 2)}</pre>
+        <pre className="table-wrap panel-scrollbar max-h-[32rem] max-w-full overflow-auto rounded-xl border border-gray-200 bg-gray-50 p-3 font-mono text-xs leading-5 text-gray-800 dark:border-gray-700 dark:bg-white/5 dark:text-gray-100">{JSON.stringify(message.request ?? payload, null, 2)}</pre>
       ) : (
         <>
           {message.reasoning ? (
-            <details className="mb-3 text-sm text-gray-500">
-              <summary className="cursor-pointer">Reasoning</summary>
-              <p className="mt-2 whitespace-pre-wrap">{message.reasoning}</p>
+            <details className="panel-card mb-3 px-3 py-2 text-sm text-gray-500">
+              <summary className="min-h-8 cursor-pointer py-1 font-medium select-none">Reasoning</summary>
+              <p className="mt-1 whitespace-pre-wrap break-words">{message.reasoning}</p>
             </details>
           ) : null}
           <div className="space-y-3">
@@ -550,7 +557,7 @@ function MessageBubble({ message, pending, onFormat }: { message: ChatMessage; p
                 <img key={item.src} src={item.src} alt="" className="max-h-96 max-w-full rounded-xl" />
               ),
             )}
-            {message.text ? <MarkdownView text={message.media.length > 0 ? stripMedia(message.text) : message.text} /> : pending ? <p className="text-sm text-gray-400">Thinking…</p> : null}
+            {message.text ? <MarkdownView text={message.media.length > 0 ? stripMedia(message.text) : message.text} /> : pending ? <p className="hint animate-pulse text-xs text-gray-400" role="status">Thinking…</p> : null}
           </div>
         </>
       )}
@@ -593,7 +600,7 @@ function ModelMenu({ models, names, value, onChange }: { models: Model[]; names:
         type="button"
         onClick={() => setOpen((current) => !current)}
         aria-expanded={open}
-        className="inline-flex h-9 max-w-[min(28rem,70vw)] items-center gap-2 rounded-lg px-2 text-left hover:bg-gray-100 dark:hover:bg-white/5"
+        className="btn-ghost inline-flex min-h-10 max-w-[min(28rem,62vw)] items-center gap-2 rounded-lg px-2 text-left hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 sm:max-w-[min(28rem,70vw)] dark:hover:bg-white/5"
       >
         <span className="min-w-0">
           <span className="block truncate text-sm font-medium text-gray-900 dark:text-white">{selected?.displayName || "Select a model"}</span>
@@ -602,22 +609,22 @@ function ModelMenu({ models, names, value, onChange }: { models: Model[]; names:
         <ChevronDown className="h-4 w-4 shrink-0 text-gray-400" />
       </button>
       {open && (
-        <div className="absolute left-0 top-11 z-40 flex max-h-[min(28rem,70vh)] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-lg dark:border-gray-700 dark:bg-gray-900">
+        <div className="panel-card absolute top-12 left-0 z-40 flex max-h-[min(28rem,70dvh)] w-[min(24rem,calc(100vw-1.5rem))] flex-col overflow-hidden shadow-lg dark:bg-gray-900">
           <div className="border-b border-gray-200 p-2 dark:border-gray-800">
-            <label className="flex items-center gap-2 rounded-lg bg-gray-50 px-2 dark:bg-white/5">
+            <label className="input flex items-center gap-2 rounded-lg bg-gray-50 px-2 focus-within:ring-2 focus-within:ring-brand-500/30 dark:bg-white/5">
               <Search className="h-4 w-4 text-gray-400" />
               <input
                 autoFocus
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search models"
-                className="h-9 w-full bg-transparent text-sm text-gray-900 outline-none placeholder:text-gray-400 dark:text-white"
+                className="h-10 w-full min-w-0 bg-transparent text-base text-gray-900 outline-none placeholder:text-gray-400 sm:h-9 sm:text-sm dark:text-white"
               />
             </label>
           </div>
           <div className="panel-scrollbar min-h-0 flex-1 overflow-y-auto py-1">
             {groups.length === 0 ? (
-              <p className="px-3 py-6 text-center text-sm text-gray-500">No models match that search.</p>
+              <p className="empty-state px-3 py-8 text-center text-sm text-gray-500">No models match that search.</p>
             ) : (
               groups.map(([slug, items]) => (
                 <div key={slug}>
@@ -634,10 +641,10 @@ function ModelMenu({ models, names, value, onChange }: { models: Model[]; names:
                         setOpen(false);
                         setQuery("");
                       }}
-                      className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-gray-50 dark:hover:bg-white/5 ${model.id === value ? "text-brand-600" : "text-gray-800 dark:text-gray-100"}`}
+                      className={`flex min-h-10 w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500/40 dark:hover:bg-white/5 ${model.id === value ? "font-medium text-brand-600 dark:text-brand-400" : "text-gray-800 dark:text-gray-100"}`}
                     >
                       <span className="min-w-0 truncate">{model.displayName}</span>
-                      {model.kind && model.kind !== "chat" ? <span className="shrink-0 text-[11px] uppercase text-gray-400">{model.kind}</span> : null}
+                      {model.kind && model.kind !== "chat" ? <span className="badge shrink-0 rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-500 uppercase dark:bg-white/10">{model.kind}</span> : null}
                     </button>
                   ))}
                 </div>

@@ -1,0 +1,31 @@
+{
+  "background_color": "#ffffff",
+  "description": "Local-first router for your own provider API keys.",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "id": "/",
+  "name": "WowRouter",
+  "scope": "/",
+  "short_name": "WowRouter",
+  "start_url": "/",
+  "theme_color": "#465fff"
+}

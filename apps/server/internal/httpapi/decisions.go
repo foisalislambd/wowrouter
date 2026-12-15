@@ -14,7 +14,7 @@ import (
 )
 
 func (s *Server) gatewayDecision(w http.ResponseWriter, r *http.Request) {
-	keyID, ok := s.authorize(w, r)
+	keyID, ok := s.authorizeScope(w, r, "chat")
 	if !ok {
 		return
 	}
@@ -42,6 +42,15 @@ func (s *Server) serveDecision(w http.ResponseWriter, r *http.Request, source, k
 	route, err := s.Store.ResolveRoute(meta.Model)
 	if err != nil {
 		s.failChat(w, source, keyID, meta.Model, http.StatusNotFound, "invalid_request_error", "model_not_found", "The model `"+meta.Model+"` does not exist.", started)
+		return
+	}
+	if err := s.checkKeyAllowList(keyID, meta.Model, route.Model.ProviderSlug); err != nil {
+		writeKeyPolicyError(w, err)
+		return
+	}
+	if err := s.checkKeyModelProvider(keyID, route.Model.ID, route.Model.ProviderSlug); err != nil {
+		status, code := keyPolicyStatus(err)
+		s.failChat(w, source, keyID, route.Model.ID, status, "permission_error", code, err.Error(), started)
 		return
 	}
 	if route.Model.Kind != catalog.KindDecision && route.Protocol != catalog.ProtocolSystemOne {

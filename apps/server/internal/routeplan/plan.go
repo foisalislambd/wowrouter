@@ -36,6 +36,13 @@ const (
 	// StrategyJudge is the parallel candidate-and-score mode. Jev itself
 	// follows OmniRoute: a System One chooser, then attempts in preference order.
 	StrategyJudge = "judge"
+	// Auto sub-strategies, usable both as combo strategies and as
+	// auto/<name> profiles. Scoring lives in auto.go.
+	StrategyRules    = "rules"
+	StrategyEco      = "eco"
+	StrategySLAAware = "sla-aware"
+	StrategyNadir    = "nadir"
+	StrategyDecision = "decision"
 )
 
 // Window is what we know about one target's quota. Remaining -1 means the provider did not say.
@@ -60,6 +67,10 @@ type Candidate struct {
 	Requests     int
 	Errors       int
 	AvgLatencyMS int
+	// Tools and Vision come from model-capability overrides; the catalog
+	// does not carry them yet, so they are false unless overridden.
+	Tools  bool
+	Vision bool
 }
 
 // Filter narrows a model list. Zero values mean "no limit".
@@ -83,7 +94,8 @@ func NormalizeStrategy(value string) (string, error) {
 	case StrategyRoundRobin, StrategyWeighted, StrategyCost, StrategyLeastUsed,
 		StrategyFillFirst, StrategyHeadroom, StrategyResetWindow, StrategyQuotaWeighted, StrategyQuotaShare,
 		StrategyP2C, StrategyRandom, StrategyStrictRandom, StrategyCostOptimized, StrategyResetAware,
-		StrategyExpiryFirst, StrategyContext, StrategyContextRelay, StrategyCache, StrategyLKGP, StrategyLatency, StrategyFusion, StrategyPipeline, StrategyJev, StrategyJudge:
+		StrategyExpiryFirst, StrategyContext, StrategyContextRelay, StrategyCache, StrategyLKGP, StrategyLatency, StrategyFusion, StrategyPipeline, StrategyJev, StrategyJudge,
+		StrategyRules, StrategyEco, StrategySLAAware, StrategyNadir, StrategyDecision:
 		return strings.ToLower(strings.TrimSpace(value)), nil
 	default:
 		return "", errStrategy
@@ -101,6 +113,8 @@ func AutoProfile(model string) (string, bool) {
 		return "fast", true
 	case "auto/coding":
 		return "coding", true
+	case "auto/rules", "auto/eco", "auto/sla-aware", "auto/nadir", "auto/decision":
+		return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(model)), "auto/"), true
 	default:
 		return "", false
 	}
@@ -117,69 +131,7 @@ func AutoStrategy(profile string) string {
 // Rank orders candidates for one auto profile. Lower internal score is better.
 // The slice is copied. An empty profile uses the balanced preset.
 func Rank(profile string, items []Candidate) []Candidate {
-	if len(items) == 0 {
-		return []Candidate{}
-	}
-	profile = strings.ToLower(strings.TrimSpace(profile))
-	if profile == "" {
-		profile = "balanced"
-	}
-	out := append([]Candidate(nil), items...)
-	cost := make([]float64, len(out))
-	latency := make([]float64, len(out))
-	errs := make([]float64, len(out))
-	ctx := make([]float64, len(out))
-	for i, item := range out {
-		cost[i] = BlendedPrice(item.InputPrice, item.OutputPrice)
-		if item.AvgLatencyMS <= 0 {
-			latency[i] = 1500
-		} else {
-			latency[i] = float64(item.AvgLatencyMS)
-		}
-		if item.Requests <= 0 {
-			errs[i] = 0.05
-		} else {
-			errs[i] = float64(item.Errors) / float64(item.Requests)
-		}
-		ctx[i] = float64(item.Context)
-	}
-	costN := normalize(cost)
-	latN := normalize(latency)
-	errN := normalize(errs)
-	ctxN := normalize(ctx)
-	type scored struct {
-		item  Candidate
-		score float64
-	}
-	ranked := make([]scored, len(out))
-	for i, item := range out {
-		reason := 0.0
-		if item.Reasoning {
-			reason = 1
-		}
-		value := 0.0
-		switch profile {
-		case "cheap":
-			value = 0.85*costN[i] + 0.10*errN[i] + 0.05*latN[i]
-		case "fast":
-			value = 0.75*latN[i] + 0.15*errN[i] + 0.10*costN[i]
-		case "coding":
-			value = 0.40*(1-reason) + 0.30*(1-ctxN[i]) + 0.15*errN[i] + 0.15*costN[i]
-		default:
-			value = 0.40*costN[i] + 0.25*latN[i] + 0.25*errN[i] + 0.10*(1-ctxN[i])
-		}
-		ranked[i] = scored{item: item, score: value}
-	}
-	sort.SliceStable(ranked, func(i, j int) bool {
-		if ranked[i].score == ranked[j].score {
-			return ranked[i].item.ID < ranked[j].item.ID
-		}
-		return ranked[i].score < ranked[j].score
-	})
-	for i := range ranked {
-		out[i] = ranked[i].item
-	}
-	return out
+	return RankWith(profile, items, RankOptions{})
 }
 
 // Order returns a permutation of 0..n-1 for a saved combo.
@@ -213,6 +165,10 @@ func Order(strategy string, n int, weights []int, costs []float64, counts []int,
 			}
 			return ci < cj
 		}), nil
+	case StrategyEco, StrategySLAAware, StrategyNadir, StrategyDecision, StrategyRules:
+		// Order only sees costs and counts, so this is the documented
+		// approximation; OrderChoicesWith has latency/error/context.
+		return orderByCostCount(name, n, costs, counts), nil
 	default:
 		return rotate(n, 0), nil
 	}
@@ -286,60 +242,17 @@ type Choice struct {
 	Errors  int
 	Latency int
 	Context int
+	// Extended fields for the auto sub-strategies. Zero values keep the
+	// older strategies behaving exactly as before.
+	ID         string
+	Cost       float64 // blended USD per million tokens
+	InputPrice float64
+	Reasoning  bool
 }
 
 // OrderChoices orders targets for the strategies that read latency, errors, or context.
 func OrderChoices(strategy string, items []Choice, roll int) ([]int, error) {
-	n := len(items)
-	name, err := NormalizeStrategy(strategy)
-	if err != nil {
-		return nil, err
-	}
-	if n == 0 {
-		return nil, nil
-	}
-	switch name {
-	case StrategyRandom:
-		return rotate(n, roll), nil
-	case StrategyStrictRandom:
-		return shuffle(n, roll), nil
-	case StrategyP2C:
-		return powerOfTwo(n, roll, func(i int) int {
-			if items[i].Latency > 0 {
-				return items[i].Latency
-			}
-			return items[i].Used + 1
-		}), nil
-	case StrategyContext:
-		return sortBy(n, func(i, j int) bool {
-			if items[i].Context == items[j].Context {
-				return i < j
-			}
-			return items[i].Context > items[j].Context
-		}), nil
-	case StrategyContextRelay:
-		return rotate(n, 0), nil
-	case StrategyCache, StrategyLatency:
-		return sortBy(n, func(i, j int) bool {
-			li, lj := latencyAt(items, i), latencyAt(items, j)
-			if li == lj {
-				return i < j
-			}
-			return li < lj
-		}), nil
-	case StrategyLKGP:
-		return sortBy(n, func(i, j int) bool {
-			if items[i].Errors == items[j].Errors {
-				if items[i].Used == items[j].Used {
-					return i < j
-				}
-				return items[i].Used < items[j].Used
-			}
-			return items[i].Errors < items[j].Errors
-		}), nil
-	default:
-		return rotate(n, 0), nil
-	}
+	return OrderChoicesWith(strategy, items, roll, RankOptions{})
 }
 
 func latencyAt(items []Choice, i int) int {

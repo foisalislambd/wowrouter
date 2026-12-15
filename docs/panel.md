@@ -78,7 +78,7 @@ Turn the password on from **Settings** when the process can be reached from outs
 
 The router key your tools send is not this password.
 
-OIDC is a second optional lock. Leave it off unless you want the panel to send you to an identity provider. The redirect URL is shown in Settings. An issuer must be `https`, except `http` on localhost. The client secret is encrypted with the same local key as provider secrets. If either the password or OIDC is on, the panel asks you to sign in. If neither is on, it stays open.
+OIDC is a second optional lock. Leave it off unless you want the panel to send you to an identity provider. The redirect URL is shown in Settings. An issuer must be `https`, except `http` on localhost. The client secret is encrypted with the same local key as provider secrets. Turning OIDC on requires an allow-list of allowed emails (`*@domain` works) and/or subjects, saved in Settings or set with `WOWROUTER_OIDC_ALLOWED_EMAILS` / `WOWROUTER_OIDC_ALLOWED_SUBJECTS`; anyone else the issuer authenticates is rejected. Setups enabled before the allow-list existed keep working with an empty list, and Settings warns until one is saved. If either the password or OIDC is on, the panel asks you to sign in. If neither is on, it stays open.
 
 Prompt compression, the response cache, and memory are also in Settings and start off. Memory notes live on the Memory page.
 

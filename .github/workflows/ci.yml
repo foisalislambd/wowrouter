@@ -27,7 +27,19 @@ jobs:
         run: go vet ./apps/server/...
 
       - name: Go tests
-        run: go test -race ./apps/server/...
+        run: go test -race -timeout 30m ./apps/server/...
+
+      # Reachable-vulnerability gate. This reported 29 reachable
+      # vulnerabilities on 2026-12-14 (Go 1.26.5 stdlib, go-jose
+      # v4.0.5, utls v1.8.1, x/net); after bumping Go to 1.26.12 and
+      # the affected modules it reports "No vulnerabilities found",
+      # so it runs as a real gate (no continue-on-error).
+      # govulncheck needs a go.mod in the working directory; the repo
+      # root only has go.work, so run it inside the server module
+      # (from the root it fails with "govulncheck: no go.mod file").
+      - name: govulncheck
+        working-directory: apps/server
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
       - name: CLI tests
         run: node --test packages/cli/bin/wowrouter.test.js scripts/publish_npm.test.mjs
@@ -36,6 +48,28 @@ jobs:
         run: |
           npm ci
           npm run build:panel
+
+  # End-to-end smoke: builds the real server binary, runs it on loopback
+  # with a temp data dir against a fake OpenAI upstream, and exercises
+  # health/metrics, panel login, keys/scopes, chat, guardrails, cache
+  # headers, MCP, backups, and models. No panel build needed (API only),
+  # so this job stays independent of panel assets/icons.
+  e2e-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: E2E smoke
+        run: node scripts/e2e-smoke.mjs
 
   browser-image:
     runs-on: ubuntu-latest

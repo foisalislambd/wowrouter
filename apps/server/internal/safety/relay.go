@@ -83,6 +83,7 @@ func RelayHandler(allow []string, transport http.RoundTripper) http.HandlerFunc 
 		out.ContentLength = int64(len(body))
 		stripHopByHop(out.Header)
 		out.Header.Del("Cookie") // never leak the panel session upstream
+		out.Header.Del("Authorization")
 
 		resp, err := transport.RoundTrip(out)
 		if err != nil {
@@ -102,6 +103,9 @@ func RelayHandler(allow []string, transport http.RoundTripper) http.HandlerFunc 
 			}
 		}
 		stripHopByHop(header)
+		// An allow-listed upstream must not set cookies on the panel
+		// origin (session fixation / overwrite).
+		header.Del("Set-Cookie")
 		header.Set("Content-Length", strconv.Itoa(len(respBody)))
 		w.WriteHeader(resp.StatusCode)
 		_, _ = w.Write(respBody)

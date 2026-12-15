@@ -394,7 +394,7 @@ func conolWeb(ctx context.Context, model, secret string, body []byte) (int, stri
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return resp.StatusCode, "", conolUpstreamError("message stream", resp.StatusCode, raw)
 	}
-	text, err := conolReadStream(resp.Body)
+	text, err := conolReadStream(ctx, resp.Body)
 	if err != nil {
 		return http.StatusBadGateway, "", err
 	}
@@ -404,8 +404,9 @@ func conolWeb(ctx context.Context, model, secret string, body []byte) (int, stri
 	return http.StatusOK, text, nil
 }
 
-func conolReadStream(body io.Reader) (string, error) {
+func conolReadStream(ctx context.Context, body io.Reader) (string, error) {
 	reader := bufio.NewReader(body)
+	emitter := &cumulativeEmitter{ctx: ctx}
 	var lines []string
 	total := 0
 	for {
@@ -416,6 +417,7 @@ func conolReadStream(body io.Reader) (string, error) {
 		}
 		if strings.TrimSpace(line) != "" {
 			lines = append(lines, line)
+			emitter.emit(conolParseStream(lines))
 			if conolEventType(line) == "done" {
 				break
 			}
@@ -785,7 +787,24 @@ func doubaoWeb(ctx context.Context, model, secret string, body []byte) (int, str
 		return 0, "", err
 	}
 	defer resp.Body.Close()
-	bodyRaw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	var block []string
+	flushBlock := func() {
+		if len(block) == 0 {
+			return
+		}
+		if delta, _ := doubaoParseSSE([]byte(strings.Join(block, "\n")), false); delta != "" && deepThink != 3 {
+			emitDelta(ctx, delta)
+		}
+		block = nil
+	}
+	bodyRaw := streamBody(ctx, resp.Body, resp.StatusCode, 16<<20, func(line string) {
+		if strings.TrimSpace(line) == "" {
+			flushBlock()
+			return
+		}
+		block = append(block, line)
+	})
+	flushBlock()
 	if resp.StatusCode >= 400 {
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			return resp.StatusCode, "", fmt.Errorf(
@@ -1500,6 +1519,7 @@ func copilotM365Turn(ctx context.Context, cred copilotM365Credential,
 		return "", http.StatusBadGateway, fmt.Errorf("copilot m365 web connection failed")
 	}
 	composer := &copilotM365Composer{messages: map[string]string{}, blocked: map[string]bool{}}
+	emitter := &cumulativeEmitter{ctx: ctx}
 	handshakeDone := false
 	pending := ""
 	for {
@@ -1553,6 +1573,7 @@ func copilotM365Turn(ctx context.Context, cred copilotM365Credential,
 					if args, ok := frame["arguments"].([]any); ok && len(args) > 0 {
 						if arg, ok := args[0].(map[string]any); ok {
 							composer.copilotM365Consume(arg)
+							emitter.emit(composer.copilotM365Text())
 						}
 					}
 				}
@@ -2109,7 +2130,10 @@ func devinDesktopWeb(ctx context.Context, model, secret string, body []byte) (in
 		return 0, "", fmt.Errorf("devin desktop upstream connection failed: %v", err)
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	raw := streamChunks(ctx, resp.Body, resp.StatusCode, 16<<20, func(acc []byte) string {
+		t, _, _, _ := devinDesktopParseStream(acc)
+		return t
+	})
 	if resp.StatusCode >= 400 {
 		return resp.StatusCode, "", fmt.Errorf(
 			"devin desktop upstream returned HTTP %d: %s", resp.StatusCode, clip(raw))

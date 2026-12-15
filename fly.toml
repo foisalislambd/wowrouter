@@ -1,0 +1,59 @@
+# Fly.io config for WowRouter. Deploy steps and the safety warning are
+# in docs/docker.md ("Fly.io"). Short version:
+#
+#   fly apps create <your-app-name>          # then set `app` below
+#   fly volumes create wowrouter_data --size 1
+#   fly deploy
+#
+# WARNING: a Fly app is on the public internet. The panel has no
+# password until you set one in Settings (or turn on OIDC). Deploy,
+# open the panel immediately, and set the panel password before you
+# add provider keys or share the URL. Until then, anyone who finds
+# the URL can open the panel. Router keys still protect /v1 calls.
+
+# Placeholder: change to your own Fly app name (names are global).
+app = "wowrouter"
+# Change to a region near you (`fly platform regions`).
+primary_region = "iad"
+
+[build]
+# The repo Dockerfile: panel build + Go server, panel served from
+# /panel, data in /data, listens on 0.0.0.0:8787.
+dockerfile = "Dockerfile"
+
+[env]
+# The server refuses a non-loopback listen address unless this is 1
+# (validateListenAddr in apps/server/app). The Dockerfile already
+# sets it; it is repeated here so the requirement is visible and
+# survives an image change. The name says "docker" but the check is
+# really "this process is inside a container that publishes the port".
+WOWROUTER_IN_DOCKER = "1"
+
+[http_service]
+internal_port = 8787
+force_https = true
+# Stop the machine when idle and start it on the next request. That
+# keeps a personal router cheap; the first request after idle pays a
+# cold start. Set min_machines_running = 1 if you want it always up.
+auto_stop_machines = "stop"
+auto_start_machines = true
+min_machines_running = 0
+processes = ["app"]
+
+[[http_service.checks]]
+interval = "30s"
+timeout = "5s"
+grace_period = "15s"
+method = "GET"
+path = "/health"
+
+# /data holds airoute.db and secret.key (see docs/docker.md). A Fly
+# volume attaches to one machine, so run exactly one machine for
+# this app — do not scale it up; two machines would split the data.
+[[mounts]]
+source = "wowrouter_data"
+destination = "/data"
+
+[[vm]]
+size = "shared-cpu-1x"
+memory = "512mb"

@@ -44,7 +44,7 @@ func (s *Server) clients(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) queryModels(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorize(w, r); !ok {
+	if _, ok := s.authorizeScope(w, r, "models"); !ok {
 		return
 	}
 	var body struct {

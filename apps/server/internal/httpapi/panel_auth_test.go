@@ -26,7 +26,9 @@ func TestPanelPasswordIsOffUntilEnabled(t *testing.T) {
 	handler := server.Handler()
 
 	settings := httptest.NewRecorder()
-	handler.ServeHTTP(settings, httptest.NewRequest(http.MethodGet, "/api/settings", nil))
+	settingsReq := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+	settingsReq.Host = "127.0.0.1"
+	handler.ServeHTTP(settings, settingsReq)
 	if settings.Code != http.StatusOK {
 		t.Fatalf("open settings status %d body %s", settings.Code, settings.Body.String())
 	}
@@ -42,7 +44,9 @@ func TestPanelPasswordIsOffUntilEnabled(t *testing.T) {
 	}
 
 	blocked := httptest.NewRecorder()
-	handler.ServeHTTP(blocked, httptest.NewRequest(http.MethodGet, "/api/settings", nil))
+	blockedReq := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+	blockedReq.Host = "127.0.0.1"
+	handler.ServeHTTP(blocked, blockedReq)
 	if blocked.Code != http.StatusUnauthorized {
 		t.Fatalf("blocked status %d", blocked.Code)
 	}

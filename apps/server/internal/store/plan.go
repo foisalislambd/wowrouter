@@ -33,6 +33,9 @@ type Plan struct {
 	// Pipeline is set for the pipeline strategy. A hop is either a model
 	// route or a combo-ref (fallback/id) that runs as one black-box step.
 	Pipeline []PipelineHop
+	// SessionID is the effective sticky-session id, when one was given or
+	// assigned from the default session pool.
+	SessionID string
 }
 
 // PipelineHop is one pipeline step in saved order.
@@ -48,28 +51,90 @@ func normalizeCombo(value string) (string, error) {
 }
 
 // ResolvePlan turns a public model id into an ordered try-list.
-// auto and auto/cheap, auto/fast, and auto/coding are built from models that are already on.
+// auto profiles (balanced/cheap/fast/coding/rules/eco/sla-aware/nadir/
+// decision) are built from models that are already on.
 func (s *Store) ResolvePlan(modelRef string) (Plan, error) {
+	return s.ResolvePlanFor(modelRef, routeplan.RankOptions{})
+}
+
+// ResolvePlanFor is ResolvePlan with per-request facts: query/min-context/
+// reasoning for the rules strategy, and SessionID (from the
+// X-WowRouter-Session header or the body "user" field, see
+// routeplan.SessionID) for session affinity. Capability overrides,
+// STRICT_ZERO_COST, account pools, and affinity from RoutingSettings are
+// applied here.
+func (s *Store) ResolvePlanFor(modelRef string, opts routeplan.RankOptions) (Plan, error) {
 	modelRef = strings.TrimSpace(modelRef)
-	if profile, ok := routeplan.AutoProfile(modelRef); ok {
-		return s.resolveAuto(modelRef, profile)
-	}
-	if strings.HasPrefix(modelRef, "fallback/") {
-		return s.resolveCombo(modelRef)
-	}
-	route, err := s.ResolveRoute(modelRef)
+	cfg, err := s.RoutingSettings()
 	if err != nil {
 		return Plan{}, err
 	}
-	return Plan{Asked: modelRef, Strategy: routeplan.StrategyDirect, Routes: []Route{route}}, nil
+	session := opts.SessionID
+	if session == "" && cfg.DefaultSessionPool != "" {
+		if member, err := s.SelectPoolMember(cfg.DefaultSessionPool); err == nil {
+			session = member
+		}
+	}
+	opts.SessionID = session
+	var plan Plan
+	if profile, ok := routeplan.AutoProfile(modelRef); ok {
+		plan, err = s.resolveAuto(modelRef, profile, cfg, opts)
+	} else if strings.HasPrefix(modelRef, "fallback/") {
+		plan, err = s.resolveCombo(modelRef, cfg, opts)
+	} else {
+		var route Route
+		route, err = s.ResolveRoute(modelRef)
+		if err == nil {
+			route = applyCapabilityOverride(route, cfg)
+			if cfg.EffectiveStrictZeroCost() && !zeroPriceRoute(route) {
+				err = ErrStrictZeroCost
+			} else {
+				plan = Plan{Asked: modelRef, Strategy: routeplan.StrategyDirect, Routes: []Route{route}}
+			}
+		}
+	}
+	if err != nil {
+		return Plan{}, err
+	}
+	plan.SessionID = session
+	if cfg.SessionAffinity && session != "" && len(plan.Routes) > 0 && !routeplan.IsMultiModel(plan.Strategy) {
+		affinity := s.routingState().affinity
+		affinity.SetTTL(time.Duration(cfg.AffinityTTLSeconds) * time.Second)
+		if sticky, ok := affinity.Get(session); ok {
+			for i, route := range plan.Routes {
+				if route.Model.ID == sticky && i > 0 {
+					reordered := append([]Route{route}, plan.Routes[:i]...)
+					plan.Routes = append(reordered, plan.Routes[i+1:]...)
+					break
+				}
+			}
+		}
+		affinity.Put(session, plan.Routes[0].Model.ID)
+	}
+	return plan, nil
 }
 
-func (s *Store) resolveAuto(asked, profile string) (Plan, error) {
+func (s *Store) resolveAuto(asked, profile string, cfg RoutingSettings, opts routeplan.RankOptions) (Plan, error) {
 	items, err := s.chatCandidates()
 	if err != nil {
 		return Plan{}, err
 	}
-	ranked := routeplan.Rank(profile, items)
+	if cfg.EffectiveStrictZeroCost() {
+		zero := items[:0]
+		for _, item := range items {
+			if item.InputPrice == 0 && item.OutputPrice == 0 {
+				zero = append(zero, item)
+			}
+		}
+		items = zero
+		if len(items) == 0 {
+			return Plan{}, ErrStrictZeroCost
+		}
+	}
+	if len(opts.Rules) == 0 {
+		opts.Rules = cfg.Rules
+	}
+	ranked := routeplan.RankWith(profile, items, opts)
 	if len(ranked) == 0 {
 		return Plan{}, ErrNoAutoCandidates
 	}
@@ -85,7 +150,7 @@ func (s *Store) resolveAuto(asked, profile string) (Plan, error) {
 		if err != nil {
 			return Plan{}, err
 		}
-		routes = append(routes, route)
+		routes = append(routes, applyCapabilityOverride(route, cfg))
 	}
 	if len(routes) == 0 {
 		return Plan{}, ErrNoAutoCandidates
@@ -93,7 +158,7 @@ func (s *Store) resolveAuto(asked, profile string) (Plan, error) {
 	return Plan{Asked: asked, Strategy: routeplan.AutoStrategy(profile), Routes: routes}, nil
 }
 
-func (s *Store) resolveCombo(modelRef string) (Plan, error) {
+func (s *Store) resolveCombo(modelRef string, cfg RoutingSettings, opts routeplan.RankOptions) (Plan, error) {
 	id := strings.TrimPrefix(modelRef, "fallback/")
 	var strategy, configJSON string
 	if err := s.db.QueryRow(`SELECT strategy, COALESCE(config_json, '') FROM fallbacks WHERE id = ?`, id).Scan(&strategy, &configJSON); err != nil {
@@ -160,6 +225,51 @@ func (s *Store) resolveCombo(modelRef string) (Plan, error) {
 		return Plan{}, ErrFallbackEmpty
 	}
 	config.StepTemplates = usedTemplates
+	for i := range routes {
+		routes[i] = applyCapabilityOverride(routes[i], cfg)
+	}
+	if cfg.EffectiveStrictZeroCost() {
+		if len(hops) > len(routes) {
+			// Pipeline combo-ref hops cannot be price-checked here.
+			return Plan{}, ErrStrictZeroCost
+		}
+		if routeplan.IsMultiModel(strategy) {
+			// A panel/chain runs every member, so all must be zero-price.
+			for _, route := range routes {
+				if !zeroPriceRoute(route) {
+					return Plan{}, ErrStrictZeroCost
+				}
+			}
+		}
+		zero := routes[:0]
+		for _, route := range routes {
+			if zeroPriceRoute(route) {
+				zero = append(zero, route)
+			}
+		}
+		routes = zero
+		if len(routes) == 0 {
+			return Plan{}, ErrStrictZeroCost
+		}
+	}
+	if config.AccountPool != "" {
+		pinned, err := s.pinAccountPool(routes, config.AccountPool)
+		if err != nil {
+			return Plan{}, err
+		}
+		routes = pinned
+		for i := range hops {
+			if !hops[i].Model {
+				continue
+			}
+			for _, route := range routes {
+				if route.Model.ID == hops[i].Route.Model.ID {
+					hops[i].Route = route
+					break
+				}
+			}
+		}
+	}
 	plan := Plan{Asked: modelRef, Strategy: strategy, Config: config}
 	if routeplan.IsMultiModel(strategy) {
 		// Panel/candidate/step order is the saved order; nothing re-ranks it.
@@ -175,9 +285,16 @@ func (s *Store) resolveCombo(modelRef string) (Plan, error) {
 		} else {
 			plan.Judge = aux
 		}
+		if cfg.EffectiveStrictZeroCost() {
+			for _, aux := range []*Route{plan.Synthesizer, plan.Judge} {
+				if aux != nil && !zeroPriceRoute(applyCapabilityOverride(*aux, cfg)) {
+					return Plan{}, ErrStrictZeroCost
+				}
+			}
+		}
 		return plan, nil
 	}
-	order, err := s.comboOrder(id, strategy, routes, usedWeights)
+	order, err := s.comboOrder(id, strategy, routes, usedWeights, config, opts)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -207,7 +324,32 @@ func (s *Store) resolveAuxRoute(modelID string) (*Route, error) {
 	return &route, nil
 }
 
-func (s *Store) comboOrder(id, strategy string, routes []Route, weights []int) ([]int, error) {
+// pinAccountPool selects one member of an account pool and pins each
+// route to that account where the route's provider has it. Routes whose
+// provider does not have the account keep their default account.
+func (s *Store) pinAccountPool(routes []Route, poolName string) ([]Route, error) {
+	member, err := s.SelectPoolMember(poolName)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Route, len(routes))
+	for i, route := range routes {
+		out[i] = route
+		expanded, err := s.ExpandAccounts(route)
+		if err != nil {
+			return nil, err
+		}
+		for _, candidate := range expanded {
+			if candidate.AccountID == member {
+				out[i] = candidate
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) comboOrder(id, strategy string, routes []Route, weights []int, config ComboConfig, opts routeplan.RankOptions) ([]int, error) {
 	n := len(routes)
 	cursor := 0
 	roll := 0
@@ -268,13 +410,15 @@ func (s *Store) comboOrder(id, strategy string, routes []Route, weights []int) (
 		return routeplan.OrderWindows(strategy, n, windows, time.Now())
 	case routeplan.StrategyP2C, routeplan.StrategyRandom, routeplan.StrategyStrictRandom,
 		routeplan.StrategyContext, routeplan.StrategyContextRelay, routeplan.StrategyCache,
-		routeplan.StrategyLKGP, routeplan.StrategyLatency:
-		return s.choiceOrder(strategy, routes, roll)
+		routeplan.StrategyLKGP, routeplan.StrategyLatency,
+		routeplan.StrategyRules, routeplan.StrategyEco, routeplan.StrategySLAAware,
+		routeplan.StrategyNadir, routeplan.StrategyDecision:
+		return s.choiceOrder(strategy, routes, roll, config, opts)
 	}
 	return routeplan.Order(strategy, n, weights, costs, counts, cursor, roll)
 }
 
-func (s *Store) choiceOrder(strategy string, routes []Route, roll int) ([]int, error) {
+func (s *Store) choiceOrder(strategy string, routes []Route, roll int, config ComboConfig, opts routeplan.RankOptions) ([]int, error) {
 	stats, err := s.modelStats()
 	if err != nil {
 		return nil, err
@@ -283,10 +427,14 @@ func (s *Store) choiceOrder(strategy string, routes []Route, roll int) ([]int, e
 	for i, route := range routes {
 		stat := stats[route.Model.ID]
 		items[i] = routeplan.Choice{
-			Used:    stat.requests,
-			Errors:  stat.errors,
-			Latency: stat.latency,
-			Context: route.Model.ContextWindow,
+			Used:       stat.requests,
+			Errors:     stat.errors,
+			Latency:    stat.latency,
+			Context:    route.Model.ContextWindow,
+			ID:         route.Model.ID,
+			Cost:       routeplan.BlendedPrice(route.Model.InputUSDPerMillion, route.Model.OutputUSDPerMillion),
+			InputPrice: route.Model.InputUSDPerMillion,
+			Reasoning:  route.Model.Reasoning,
 		}
 	}
 	if strategy == routeplan.StrategyRandom || strategy == routeplan.StrategyStrictRandom || strategy == routeplan.StrategyP2C {
@@ -298,7 +446,13 @@ func (s *Store) choiceOrder(strategy string, routes []Route, roll int) ([]int, e
 			roll = int(picked.Int64())
 		}
 	}
-	return routeplan.OrderChoices(strategy, items, roll)
+	if len(opts.Rules) == 0 {
+		opts.Rules = config.Rules
+	}
+	if opts.SLABudgetMS == 0 {
+		opts.SLABudgetMS = config.SLABudgetMS
+	}
+	return routeplan.OrderChoicesWith(strategy, items, roll, opts)
 }
 
 // RankedChatModels returns ready chat models ordered for a profile.
@@ -321,7 +475,20 @@ func (s *Store) RankedChatModels(profile, query string, minContext int, reasonin
 		}
 		filtered = append(filtered, item)
 	}
-	ranked := routeplan.Rank(profile, filtered)
+	cfg, err := s.RoutingSettings()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.EffectiveStrictZeroCost() {
+		zero := filtered[:0]
+		for _, item := range filtered {
+			if item.InputPrice == 0 && item.OutputPrice == 0 {
+				zero = append(zero, item)
+			}
+		}
+		filtered = zero
+	}
+	ranked := routeplan.RankWith(profile, filtered, routeplan.RankOptions{Rules: cfg.Rules})
 	if limit <= 0 || limit > 20 {
 		limit = 5
 	}
@@ -370,7 +537,12 @@ WHERE m.active = 1 AND p.enabled = 1
 	if err != nil {
 		return nil, err
 	}
+	cfg, err := s.RoutingSettings()
+	if err != nil {
+		return nil, err
+	}
 	for i := range items {
+		items[i] = applyCandidateOverride(items[i], cfg)
 		if stat, ok := stats[items[i].ID]; ok {
 			items[i].Requests = stat.requests
 			items[i].Errors = stat.errors

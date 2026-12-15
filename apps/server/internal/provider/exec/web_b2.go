@@ -11,7 +11,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -145,7 +144,7 @@ func b2Post(ctx context.Context, endpoint string, payload any, setHeaders func(*
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	body := streamDoBody(req.Context(), resp.Body, resp.StatusCode, 16<<20)
 	return resp.StatusCode, body, nil
 }
 
@@ -491,7 +490,7 @@ func notionWeb(ctx context.Context, model, secret string, body []byte) (int, str
 				"emitAgentSearchExtractedResults": true, "emitInferences": false,
 			},
 		}
-		status, raw, err := b2Post(ctx, b2NotionInferenceURL, payload, func(req *http.Request) {
+		status, raw, err := b2Post(withLineDelta(ctx, cumulativeLineDelta(b2NotionParseStream)), b2NotionInferenceURL, payload, func(req *http.Request) {
 			b2NotionHeaders(req, creds, "application/x-ndjson")
 		})
 		if err != nil {
@@ -983,7 +982,7 @@ func notrackWeb(ctx context.Context, model, secret string, body []byte) (int, st
 		"max_turns": maxTurns, "chat_id": chatID, "attachments": attachments,
 		"regenerate": doc["notrack_regenerate"] == true, "edit": false, "edit_mid": nil,
 	}
-	status, raw, err := b2Post(ctx, b2NotrackDispatchURL, payload, func(req *http.Request) {
+	status, raw, err := b2Post(withLineDelta(ctx, cumulativeLineDelta(func(raw []byte) string { t, _ := b2NotrackParseStream(raw); return t })), b2NotrackDispatchURL, payload, func(req *http.Request) {
 		browserHeaders(req, b2NotrackBase)
 		req.Header.Set("User-Agent", b2NotrackUserAgent)
 		req.Header.Set("Accept-Language", "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7")
@@ -1224,7 +1223,7 @@ func perplexityWeb(ctx context.Context, model, secret string, body []byte) (int,
 			"rum_session_id":                       b2UUID(),
 		},
 	}
-	status, raw, err := b2Post(ctx, b2PplxEndpoint, payload, func(req *http.Request) {
+	status, raw, err := b2Post(withLineDelta(ctx, cumulativeLineDelta(func(raw []byte) string { t, _, _ := b2PplxParseStream(raw); return b2PplxClean(t) })), b2PplxEndpoint, payload, func(req *http.Request) {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "text/event-stream")
 		req.Header.Set("Accept-Language", "en-US,en;q=0.9")

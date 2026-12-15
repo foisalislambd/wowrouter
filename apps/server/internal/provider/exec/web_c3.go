@@ -208,7 +208,7 @@ func veniceWeb(ctx context.Context, model, secret string, body []byte) (int, str
 		"conversationType": "text", "enableLargeContextChat": false,
 		"isCharacter": false, "clientProcessingTime": 0,
 	}
-	status, raw, _, err := postJSON(ctx, veniceChatURL, payload, map[string]string{
+	status, raw, _, err := postJSON(withLineDelta(ctx, cumulativeLineDelta(veniceText)), veniceChatURL, payload, map[string]string{
 		"User-Agent":                    chromeUserAgent,
 		"Accept":                        "*/*",
 		"Referer":                       "https://venice.ai/",
@@ -460,6 +460,7 @@ func ucWeb(ctx context.Context, model, secret string, body []byte) (int, string,
 		return http.StatusBadGateway, "", err
 	}
 	var deltas strings.Builder
+	emitter := &cumulativeEmitter{ctx: ctx}
 	for {
 		raw, err := ws.ReadMessage()
 		if err != nil {
@@ -479,6 +480,7 @@ func ucWeb(ctx context.Context, model, secret string, body []byte) (int, string,
 			}
 		}
 		answer, done, turnErr := ucTurnResult(frames, &deltas)
+		emitter.emit(deltas.String())
 		if turnErr != nil {
 			return ucErrorStatus(turnErr), "", turnErr
 		}

@@ -415,6 +415,7 @@ func TestComboConfigAPI(t *testing.T) {
 		t.Fatalf("save fallback %d %s", rec.Code, rec.Body.String())
 	}
 	listReq := httptest.NewRequest(http.MethodGet, "/api/fallbacks", nil)
+	listReq.Host = "127.0.0.1"
 	listRec := httptest.NewRecorder()
 	f.server.Handler().ServeHTTP(listRec, listReq)
 	if listRec.Code != http.StatusOK || !strings.Contains(listRec.Body.String(), `"maxParallel":2`) ||

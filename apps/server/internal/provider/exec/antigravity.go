@@ -90,7 +90,8 @@ func postAntigravity(ctx context.Context, endpoint, token string, raw []byte) (i
 		return 0, "", err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	delta := cumulativeLineDelta(geminiText)
+	body := streamBody(ctx, resp.Body, resp.StatusCode, 8<<20, func(line string) { emitDelta(ctx, delta(line)) })
 	if resp.StatusCode >= 400 {
 		return resp.StatusCode, "", fmt.Errorf("antigravity returned HTTP %d: %s", resp.StatusCode, clip(body))
 	}

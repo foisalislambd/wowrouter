@@ -185,7 +185,7 @@ func postJSON(ctx context.Context, endpoint string, payload any, headers map[str
 		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	body := streamDoBody(ctx, resp.Body, resp.StatusCode, 16<<20)
 	return resp.StatusCode, body, resp.Header, nil
 }
 
@@ -210,7 +210,7 @@ func postRaw(ctx context.Context, endpoint string, payload []byte, headers map[s
 		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	body := streamDoBody(ctx, resp.Body, resp.StatusCode, 16<<20)
 	return resp.StatusCode, body, resp.Header, nil
 }
 
@@ -229,7 +229,7 @@ func getPage(ctx context.Context, endpoint string, headers map[string]string) (i
 		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	body := streamDoBody(ctx, resp.Body, resp.StatusCode, 16<<20)
 	return resp.StatusCode, body, resp.Header, nil
 }
 
@@ -270,7 +270,7 @@ func v0Web(ctx context.Context, model, secret string, body []byte) (int, string,
 			"role": message.Role, "content": messageText(message.Content),
 		})
 	}
-	status, raw, _, err := postJSON(ctx, v0ChatURL, map[string]any{
+	status, raw, _, err := postJSON(withLineDelta(ctx, cumulativeLineDelta(v0Text)), v0ChatURL, map[string]any{
 		"messages": messages, "model": model, "stream": false,
 	}, map[string]string{
 		"User-Agent": chromeUserAgent,
@@ -407,7 +407,7 @@ func yuanbaoWeb(ctx context.Context, model, secret string, body []byte) (int, st
 		payload["supportFunctions"] = []string{"supportInternetSearch"}
 	}
 	headers["Accept"] = "text/event-stream"
-	status, raw, _, err = postJSON(ctx, yuanbaoBase+"/api/chat/"+url.PathEscape(conversationID), payload, headers)
+	status, raw, _, err = postJSON(withLineDelta(ctx, cumulativeLineDelta(yuanbaoText)), yuanbaoBase+"/api/chat/"+url.PathEscape(conversationID), payload, headers)
 	if err != nil {
 		return 0, "", err
 	}
@@ -678,7 +678,7 @@ func postForm(ctx context.Context, endpoint string, form url.Values, headers map
 		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	body := streamDoBody(ctx, resp.Body, resp.StatusCode, 16<<20)
 	return resp.StatusCode, body, resp.Header, nil
 }
 

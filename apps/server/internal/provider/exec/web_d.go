@@ -186,7 +186,7 @@ func huggingchatDo(req *http.Request) (int, http.Header, []byte, error) {
 		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	raw := streamDoBody(req.Context(), resp.Body, resp.StatusCode, 8<<20)
 	return resp.StatusCode, resp.Header, raw, nil
 }
 
@@ -371,7 +371,7 @@ func huggingchatWeb(ctx context.Context, model, secret string, body []byte) (int
 	if err := writer.Close(); err != nil {
 		return 0, "", err
 	}
-	req, err = http.NewRequestWithContext(ctx, http.MethodPost, huggingchatBase+"/chat/conversation/"+url.PathEscape(conversationID), &form)
+	req, err = http.NewRequestWithContext(withLineDelta(ctx, func(line string) string { t, _ := huggingchatParseJSONL([]byte(line)); return t }), http.MethodPost, huggingchatBase+"/chat/conversation/"+url.PathEscape(conversationID), &form)
 	if err != nil {
 		return 0, "", err
 	}
@@ -548,7 +548,7 @@ func hyperagentDo(req *http.Request) (int, http.Header, []byte, error) {
 		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	raw := streamDoBody(req.Context(), resp.Body, resp.StatusCode, 8<<20)
 	return resp.StatusCode, resp.Header, raw, nil
 }
 
@@ -796,7 +796,7 @@ func hyperagentStoreBinding(key string, binding hyperagentBinding) {
 }
 
 func hyperagentSendChat(ctx context.Context, cookie, threadID, content string, sessionID *string) (int, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, hyperagentOrigin+"/api/threads/"+url.PathEscape(threadID)+"/chat", bytes.NewReader(hyperagentChatBody(content, sessionID)))
+	req, err := http.NewRequestWithContext(withLineDelta(ctx, func(line string) string { t, _, _, _ := hyperagentParseSSE([]byte(line)); return t }), http.MethodPost, hyperagentOrigin+"/api/threads/"+url.PathEscape(threadID)+"/chat", bytes.NewReader(hyperagentChatBody(content, sessionID)))
 	if err != nil {
 		return 0, nil, err
 	}
@@ -1028,7 +1028,7 @@ func innerAIDo(req *http.Request) (int, []byte, error) {
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	raw := streamDoBody(req.Context(), resp.Body, resp.StatusCode, 8<<20)
 	return resp.StatusCode, raw, nil
 }
 
@@ -1344,7 +1344,7 @@ func innerAIWeb(ctx context.Context, model, secret string, body []byte) (int, st
 		"use_web_search": false,
 		"knowledge_list": []any{},
 	})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, innerAIChatURL, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(withLineDelta(ctx, func(line string) string { t, _ := innerAIParseSSE([]byte(line)); return t }), http.MethodPost, innerAIChatURL, bytes.NewReader(payload))
 	if err != nil {
 		return 0, "", err
 	}
@@ -1631,7 +1631,41 @@ func kimiDo(req *http.Request) (int, []byte, error) {
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	ctx := req.Context()
+	if resp.StatusCode >= 400 || !hasDeltaSink(ctx) {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+		return resp.StatusCode, raw, nil
+	}
+	// Connect+JSON frames: emit each frame's text delta as it arrives,
+	// keeping the full body for the existing parser/validation.
+	var raw []byte
+	header := make([]byte, 5)
+	for {
+		if _, err := io.ReadFull(resp.Body, header); err != nil {
+			break
+		}
+		length := int(binary.BigEndian.Uint32(header[1:5]))
+		if length > 8<<20 {
+			break
+		}
+		payload := make([]byte, length)
+		if _, err := io.ReadFull(resp.Body, payload); err != nil {
+			raw = append(raw, header...)
+			break
+		}
+		frame := append(append([]byte{}, header...), payload...)
+		raw = append(raw, frame...)
+		if header[0]&0x02 == 0 {
+			// Parse single frame plus a synthetic end frame.
+			probe := append(append([]byte{}, frame...), 0x02, 0, 0, 0, 2, '{', '}')
+			if delta, err := kimiParseConnect(probe); err == nil {
+				emitDelta(ctx, delta)
+			}
+		}
+		if int64(len(raw)) > 16<<20 {
+			break
+		}
+	}
 	return resp.StatusCode, raw, nil
 }
 

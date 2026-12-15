@@ -1,7 +1,9 @@
 import { useSidebar } from "@/context/sidebar-context";
+import { useI18n } from "@/lib/i18n";
 import { useEffect } from "react";
 
 export function PanelBackdrop() {
+  const { t } = useI18n();
   const { isMobileOpen, isDesktop, closeMobileSidebar } = useSidebar();
 
   useEffect(() => {
@@ -18,9 +20,10 @@ export function PanelBackdrop() {
   return (
     <button
       type="button"
-      className="fixed inset-0 z-40 bg-gray-900/60 backdrop-blur-[2px] lg:hidden"
+      tabIndex={-1}
+      className="panel-fade-in fixed inset-0 z-40 cursor-default bg-gray-950/50 backdrop-blur-[2px] lg:hidden"
       onClick={closeMobileSidebar}
-      aria-label="Close navigation"
+      aria-label={t("common.closeMenu")}
     />
   );
 }

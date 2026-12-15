@@ -72,7 +72,12 @@ type Compressor struct {
 var shared = &Compressor{}
 
 // SetDataDir records where on-demand model weights are downloaded.
-func SetDataDir(dir string) { shared.DataDir = dir }
+// Safe to call while requests are reading engine status.
+func SetDataDir(dir string) {
+	shared.mu.Lock()
+	shared.DataDir = dir
+	shared.mu.Unlock()
+}
 
 // Shared returns the process-wide compressor.
 func Shared() *Compressor { return shared }
@@ -92,6 +97,13 @@ func (c *Compressor) client() *http.Client {
 }
 
 func (c *Compressor) modelDir(mode string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.modelDirLocked(mode)
+}
+
+// modelDirLocked is modelDir for callers already holding c.mu.
+func (c *Compressor) modelDirLocked(mode string) string {
 	base := c.DataDir
 	if base == "" {
 		base = c.env("WOWROUTER_DATA_DIR")
@@ -261,7 +273,7 @@ func (c *Compressor) Download(mode string) *DownloadState {
 		copy := *state
 		return &copy
 	}
-	dir := c.modelDir(mode)
+	dir := c.modelDirLocked(mode)
 	state := &DownloadState{Mode: mode, State: "idle", Dir: dir}
 	if _, err := os.Stat(filepath.Join(dir, ".complete")); err == nil {
 		state.State, state.Percent = "done", 100
@@ -284,8 +296,11 @@ func (c *Compressor) StartDownload(mode string) (*DownloadState, error) {
 		c.mu.Unlock()
 		return &copy, nil
 	}
-	state := &DownloadState{Mode: mode, State: "downloading", Dir: c.modelDir(mode)}
+	state := &DownloadState{Mode: mode, State: "downloading", Dir: c.modelDirLocked(mode)}
 	c.downloads[mode] = state
+	// Snapshot under the lock, before the goroutine starts mutating
+	// state (Total/Bytes/Percent); copying after launch raced with it.
+	snapshot := *state
 	c.mu.Unlock()
 	go func() {
 		err := c.downloadLLMLingua(state)
@@ -297,8 +312,7 @@ func (c *Compressor) StartDownload(mode string) (*DownloadState, error) {
 			state.State, state.Percent = "done", 100
 		}
 	}()
-	copy := *state
-	return &copy, nil
+	return &snapshot, nil
 }
 
 func (c *Compressor) downloadLLMLingua(state *DownloadState) error {
@@ -369,7 +383,7 @@ func (c *Compressor) downloadLLMLingua(state *DownloadState) error {
 	if err := os.MkdirAll(state.Dir, 0o755); err != nil {
 		return err
 	}
-	downloadClient := &http.Client{} // weights are large; no short timeout
+	downloadClient := &http.Client{Timeout: 30 * time.Minute} // weights are large, but a stalled peer must not leak the goroutine forever
 	for _, file := range files {
 		target := filepath.Join(state.Dir, filepath.FromSlash(file.Name))
 		if !strings.HasPrefix(target, filepath.Clean(state.Dir)+string(os.PathSeparator)) {

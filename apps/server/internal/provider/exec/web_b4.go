@@ -704,7 +704,9 @@ func twinmindWeb(ctx context.Context, model, secret string, body []byte) (int, s
 			return 0, nil, err
 		}
 		defer resp.Body.Close()
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		data := streamBody(ctx, resp.Body, resp.StatusCode, 8<<20, func(line string) {
+			emitDelta(ctx, b4TwinmindText([]byte(line)))
+		})
 		return resp.StatusCode, data, nil
 	}
 

@@ -8,7 +8,7 @@ COPY apps/panel apps/panel
 COPY packages/sse packages/sse
 RUN npm run build:panel
 
-FROM --platform=$BUILDPLATFORM golang:1.26.5-bookworm AS server
+FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm AS server
 WORKDIR /src
 COPY apps/server/go.mod apps/server/go.sum ./
 RUN go mod download

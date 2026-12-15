@@ -53,6 +53,17 @@ Most providers have a base URL in the catalog. A few do not, because there is no
 
 A wrong base URL shows up as a connection error in **Activity**.
 
+## Custom providers
+
+An endpoint that is not in the catalog — a local Ollama or LM Studio
+server, a LAN box, another gateway — can be added under **Custom
+providers** in the panel. Pick the OpenAI- or Anthropic-compatible
+protocol, paste the base URL and key (local servers often need no key),
+then type the models or press **Discover models**. Its models are called
+as `slug/model`, appear here under the **Custom** category, and work in
+combos and `auto` like catalog models. Details and the API are in
+[Custom providers](custom-providers.md).
+
 ## Kinds of model
 
 | Kind | How you call it |

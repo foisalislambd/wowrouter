@@ -15,8 +15,15 @@ import (
 
 const maxBatchLines = 40
 
+// ownsResource: legacy rows with no recorded owner stay shared; rows
+// created by a router key are only visible to that key.
+func ownsResource(ownerKeyID, keyID string) bool {
+	return ownerKeyID == "" || ownerKeyID == keyID
+}
+
 func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorize(w, r); !ok {
+	keyID, ok := s.authorizeScope(w, r, "files")
+	if !ok {
 		return
 	}
 	if err := r.ParseMultipartForm(2 << 20); err != nil {
@@ -43,7 +50,7 @@ func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusInternalServerError, err.Error(), "server_error", "internal_error")
 		return
 	}
-	item, err := s.Store.InsertFile(header.Filename, purpose, "", len(raw))
+	item, err := s.Store.InsertFile(header.Filename, purpose, "", len(raw), keyID)
 	if err != nil {
 		writeOpenAIError(w, http.StatusInternalServerError, err.Error(), "server_error", "internal_error")
 		return
@@ -58,7 +65,7 @@ func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusInternalServerError, err.Error(), "server_error", "internal_error")
 		return
 	}
-	saved, err := s.Store.InsertFile(header.Filename, purpose, path, len(raw))
+	saved, err := s.Store.InsertFile(header.Filename, purpose, path, len(raw), keyID)
 	if err != nil {
 		writeOpenAIError(w, http.StatusInternalServerError, err.Error(), "server_error", "internal_error")
 		return
@@ -67,7 +74,8 @@ func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorize(w, r); !ok {
+	keyID, ok := s.authorizeScope(w, r, "files")
+	if !ok {
 		return
 	}
 	items, err := s.Store.ListFiles()
@@ -77,16 +85,22 @@ func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	data := make([]map[string]any, 0, len(items))
 	for _, item := range items {
-		data = append(data, fileObject(item))
+		if ownsResource(item.OwnerKeyID, keyID) {
+			data = append(data, fileObject(item))
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": data})
 }
 
 func (s *Server) getFile(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorize(w, r); !ok {
+	keyID, ok := s.authorizeScope(w, r, "files")
+	if !ok {
 		return
 	}
 	item, err := s.Store.GetFile(r.PathValue("id"))
+	if err == nil && !ownsResource(item.OwnerKeyID, keyID) {
+		err = store.ErrNotFound
+	}
 	if err == store.ErrNotFound {
 		writeOpenAIError(w, http.StatusNotFound, "file not found", "invalid_request_error", "not_found")
 		return
@@ -96,14 +110,24 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasSuffix(r.URL.Path, "/content") {
-		http.ServeFile(w, r, item.Path)
+		path, ok := s.batchFilePath(item.Path)
+		if !ok {
+			writeOpenAIError(w, http.StatusNotFound, "file not found", "invalid_request_error", "not_found")
+			return
+		}
+		http.ServeFile(w, r, path)
 		return
 	}
 	writeJSON(w, http.StatusOK, fileObject(item))
 }
 
 func (s *Server) deleteFile(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorize(w, r); !ok {
+	keyID, ok := s.authorizeScope(w, r, "files")
+	if !ok {
+		return
+	}
+	if item, err := s.Store.GetFile(r.PathValue("id")); err != nil || !ownsResource(item.OwnerKeyID, keyID) {
+		writeOpenAIError(w, http.StatusNotFound, "file not found", "invalid_request_error", "not_found")
 		return
 	}
 	path, err := s.Store.DeleteFile(r.PathValue("id"))
@@ -115,13 +139,21 @@ func (s *Server) deleteFile(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusInternalServerError, err.Error(), "server_error", "internal_error")
 		return
 	}
-	_ = os.Remove(path)
+	if contained, ok := s.batchFilePath(path); ok {
+		_ = os.Remove(contained)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": r.PathValue("id"), "object": "file", "deleted": true})
 }
 
 func (s *Server) createBatch(w http.ResponseWriter, r *http.Request) {
-	keyID, ok := s.authorize(w, r)
+	keyID, ok := s.authorizeScope(w, r, "batches")
 	if !ok {
+		return
+	}
+	// A batch runs chat completions, so it needs the chat scope too:
+	// batches-only keys must not become a chat bypass.
+	if err := s.Store.CheckKeyScope(keyID, "chat"); err != nil {
+		writeKeyPolicyError(w, err)
 		return
 	}
 	var body struct {
@@ -140,6 +172,9 @@ func (s *Server) createBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	file, err := s.Store.GetFile(body.InputFileID)
+	if err == nil && !ownsResource(file.OwnerKeyID, keyID) {
+		err = store.ErrNotFound
+	}
 	if err == store.ErrNotFound {
 		writeOpenAIError(w, http.StatusNotFound, "input file not found", "invalid_request_error", "not_found")
 		return
@@ -148,7 +183,12 @@ func (s *Server) createBatch(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusInternalServerError, err.Error(), "server_error", "internal_error")
 		return
 	}
-	raw, err := os.ReadFile(file.Path)
+	filePath, contained := s.batchFilePath(file.Path)
+	if !contained {
+		writeOpenAIError(w, http.StatusBadRequest, "could not read the input file", "invalid_request_error", "invalid_file")
+		return
+	}
+	raw, err := os.ReadFile(filePath)
 	if err != nil {
 		writeOpenAIError(w, http.StatusBadRequest, "could not read the input file", "invalid_request_error", "invalid_file")
 		return
@@ -158,7 +198,7 @@ func (s *Server) createBatch(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusBadRequest, "a batch file must contain 1 to 40 JSONL lines", "invalid_request_error", "invalid_file")
 		return
 	}
-	job, err := s.Store.CreateBatch(file.ID, body.Endpoint)
+	job, err := s.Store.CreateBatch(file.ID, body.Endpoint, keyID)
 	if err != nil {
 		writeOpenAIError(w, http.StatusInternalServerError, err.Error(), "server_error", "internal_error")
 		return
@@ -198,8 +238,8 @@ func (s *Server) createBatch(w http.ResponseWriter, r *http.Request) {
 	if errN > 0 && okN == 0 {
 		status = "failed"
 	}
-	outFile := s.storeBatchResult(output.Bytes(), "output.jsonl")
-	errFile := s.storeBatchResult(errorsBuf.Bytes(), "errors.jsonl")
+	outFile := s.storeBatchResult(output.Bytes(), "output.jsonl", keyID)
+	errFile := s.storeBatchResult(errorsBuf.Bytes(), "errors.jsonl", keyID)
 	counts, _ := json.Marshal(map[string]int{"total": len(lines), "completed": okN, "failed": errN})
 	_ = s.Store.FinishBatch(job.ID, status, outFile, errFile, string(counts))
 	item, err := s.Store.GetBatch(job.ID)
@@ -211,10 +251,14 @@ func (s *Server) createBatch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getBatch(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorize(w, r); !ok {
+	keyID, ok := s.authorizeScope(w, r, "batches")
+	if !ok {
 		return
 	}
 	item, err := s.Store.GetBatch(r.PathValue("id"))
+	if err == nil && !ownsResource(item.OwnerKeyID, keyID) {
+		err = store.ErrNotFound
+	}
 	if err == store.ErrNotFound {
 		writeOpenAIError(w, http.StatusNotFound, "batch not found", "invalid_request_error", "not_found")
 		return
@@ -226,13 +270,13 @@ func (s *Server) getBatch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, batchObject(item))
 }
 
-func (s *Server) storeBatchResult(raw []byte, name string) string {
+func (s *Server) storeBatchResult(raw []byte, name string, ownerKeyID ...string) string {
 	if len(raw) == 0 {
 		return ""
 	}
 	dir := filepath.Join(s.DataDir, "batch-files")
 	_ = os.MkdirAll(dir, 0o700)
-	item, err := s.Store.InsertFile(name, "batch_output", "", len(raw))
+	item, err := s.Store.InsertFile(name, "batch_output", "", len(raw), ownerKeyID...)
 	if err != nil {
 		return ""
 	}
@@ -241,7 +285,7 @@ func (s *Server) storeBatchResult(raw []byte, name string) string {
 		return ""
 	}
 	_, _ = s.Store.DeleteFile(item.ID)
-	saved, err := s.Store.InsertFile(name, "batch_output", path, len(raw))
+	saved, err := s.Store.InsertFile(name, "batch_output", path, len(raw), ownerKeyID...)
 	if err != nil {
 		return ""
 	}
@@ -283,4 +327,23 @@ func writeBatchLine(buf *bytes.Buffer, id, message string) {
 	raw, _ := json.Marshal(map[string]any{"custom_id": id, "error": map[string]string{"message": message}})
 	buf.Write(raw)
 	buf.WriteByte('\n')
+}
+
+// batchFilePath resolves a stored file path only if it stays inside the
+// batch-files directory. The path comes from the database; a restored
+// or tampered database must not turn file download/delete into an
+// arbitrary-file read/delete.
+func (s *Server) batchFilePath(path string) (string, bool) {
+	dir, err := filepath.Abs(filepath.Join(s.DataDir, "batch-files"))
+	if err != nil {
+		return "", false
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil || (abs != dir && !strings.HasPrefix(abs, dir+string(os.PathSeparator))) {
+		return "", false
+	}
+	if link, err := os.Lstat(abs); err == nil && link.Mode()&os.ModeSymlink != 0 {
+		return "", false
+	}
+	return abs, true
 }

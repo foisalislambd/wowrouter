@@ -29,6 +29,8 @@ var mcpMutatingTools = map[string]bool{
 	"clear_cache": true, "update_settings": true, "update_guards": true,
 	"compression_configure": true, "set_compression_engine": true,
 	"download_compression_model": true,
+	// test_provider spends saved provider credential quota upstream.
+	"test_provider": true,
 }
 
 func mcpToolSchema(properties map[string]any) map[string]any {
@@ -45,7 +47,7 @@ func extraMCPTools() []map[string]any {
 	tool := func(name, description string, properties map[string]any) map[string]any {
 		return map[string]any{"name": name, "description": description, "inputSchema": mcpToolSchema(properties)}
 	}
-	return []map[string]any{
+	tools := []map[string]any{
 		tool("get_provider", "Show one provider in full (no secrets).", map[string]any{"slug": str()}),
 		tool("update_provider", "Update a provider's baseUrl, apiKey, enabled flag, or account strategy.", map[string]any{"slug": str(), "baseUrl": str(), "apiKey": str(), "enabled": map[string]string{"type": "boolean"}, "accountStrategy": str()}),
 		tool("enable_provider", "Turn a provider on.", map[string]any{"slug": str()}),
@@ -54,7 +56,7 @@ func extraMCPTools() []map[string]any {
 		tool("list_provider_models", "List one provider's models.", map[string]any{"slug": str()}),
 		tool("set_model_active", "Turn one provider model on or off.", map[string]any{"slug": str(), "model": str(), "active": map[string]string{"type": "boolean"}}),
 		tool("list_keys", "List router keys (prefixes only, never secrets).", nil),
-		tool("create_key", "Create a router key. The secret is returned once.", map[string]any{"name": str(), "monthlyBudgetUsd": map[string]string{"type": "number"}}),
+		tool("create_key", "Create a router key with optional scopes, model/provider allow-lists, RPM/TPM limits, expiry, or a templateId. The secret is returned once.", map[string]any{"name": str(), "monthlyBudgetUsd": map[string]string{"type": "number"}, "scopes": map[string]any{"type": "array", "items": str()}, "allowedModels": map[string]any{"type": "array", "items": str()}, "allowedProviders": map[string]any{"type": "array", "items": str()}, "rpmLimit": map[string]string{"type": "integer"}, "tpmLimit": map[string]string{"type": "integer"}, "expiresAt": str(), "templateId": str()}),
 		tool("delete_key", "Delete a router key by id.", map[string]any{"id": str()}),
 		tool("get_combo", "Show one saved combo by id or name.", map[string]any{"id": str(), "name": str()}),
 		tool("create_combo", "Create a routing combo from model ids and a strategy (incl. fusion, pipeline, jev).", map[string]any{"name": str(), "models": map[string]any{"type": "array", "items": str()}, "strategy": str(), "weights": map[string]any{"type": "array", "items": map[string]string{"type": "integer"}}}),
@@ -84,6 +86,7 @@ func extraMCPTools() []map[string]any {
 		tool("health_detail", "Process health: uptime, providers, models, keys, logs.", nil),
 		tool("db_health", "Database health: log count and overview counts.", nil),
 	}
+	return append(tools, mcpParityTools()...)
 }
 
 func mcpArgString(args map[string]any, name string) string {
@@ -126,7 +129,7 @@ func mcpJSONText(value any) string {
 
 // mcpToolCall runs one expanded tool. It reports handled=false for names the
 // original dispatcher owns.
-func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, id any, name string, args map[string]any) bool {
+func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, keyID string, id any, name string, args map[string]any) bool {
 	known := false
 	for _, tool := range extraMCPTools() {
 		if tool["name"] == name {
@@ -140,7 +143,7 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, id any, nam
 	if args == nil {
 		args = map[string]any{}
 	}
-	if mcpMutatingTools[name] {
+	if mcpMutatingTools[name] || mcpParityMutating[name] {
 		if !loopbackMutation(r) {
 			writeJSON(w, http.StatusOK, mcpError(id, -32001, "mutating MCP tools are only accepted from localhost"))
 			return true
@@ -154,13 +157,18 @@ func (s *Server) mcpToolCall(w http.ResponseWriter, r *http.Request, id any, nam
 			writeJSON(w, http.StatusOK, mcpError(id, -32001, "set a panel password and sign in before using mutating MCP tools"))
 			return true
 		}
-		ok, err := s.sessionOK(r)
-		if err != nil || !ok {
-			writeJSON(w, http.StatusOK, mcpError(id, -32001, "panel password is on: sign in to the panel and send the session cookie to use mutating MCP tools"))
+		// A valid session is not enough: viewer/operator sessions must
+		// not drive admin-equivalent MCP mutations (create_key etc.).
+		_, role, ok, err := s.currentIdentity(r)
+		if err != nil || !ok || role != store.RoleAdmin {
+			writeJSON(w, http.StatusOK, mcpError(id, -32001, "mutating MCP tools need an admin panel sign-in; send the admin session cookie"))
 			return true
 		}
 	}
-	text, err := s.runMCPTool(r, name, args)
+	text, handled, err := s.runMCPParityTool(r, keyID, name, args)
+	if !handled {
+		text, err = s.runMCPTool(r, name, args)
+	}
 	if err != nil {
 		writeJSON(w, http.StatusOK, mcpError(id, -32000, err.Error()))
 		return true
@@ -173,6 +181,15 @@ func (s *Server) runMCPTool(r *http.Request, name string, args map[string]any) (
 	switch name {
 	case "get_provider":
 		item, err := s.Store.GetProvider(mcpArgString(args, "slug"))
+		if err == nil && len(item.CustomHeaders) > 0 {
+			// Custom headers can carry credentials; MCP read tools are
+			// available to any mcp-scope router key.
+			masked := map[string]string{}
+			for name := range item.CustomHeaders {
+				masked[name] = "REDACTED"
+			}
+			item.CustomHeaders = masked
+		}
 		return mcpJSONText(item), err
 	case "update_provider", "enable_provider", "disable_provider":
 		slug := mcpArgString(args, "slug")
@@ -223,7 +240,20 @@ func (s *Server) runMCPTool(r *http.Request, name string, args map[string]any) (
 		if value, ok := args["monthlyBudgetUsd"].(float64); ok {
 			budget = &value
 		}
-		created, err := s.Store.CreateRouterKeyBudget(mcpArgString(args, "name"), budget)
+		policy := store.KeyPolicy{MonthlyBudgetUSD: budget, Scopes: mcpArgStrings(args, "scopes"),
+			AllowedModels: mcpArgStrings(args, "allowedModels"), AllowedProviders: mcpArgStrings(args, "allowedProviders")}
+		if value, ok := args["rpmLimit"].(float64); ok {
+			v := int(value)
+			policy.RPMLimit = &v
+		}
+		if value, ok := args["tpmLimit"].(float64); ok {
+			v := int(value)
+			policy.TPMLimit = &v
+		}
+		if value := mcpArgString(args, "expiresAt"); value != "" {
+			policy.ExpiresAt = &value
+		}
+		created, err := s.Store.CreateRouterKeyWithPolicy(mcpArgString(args, "name"), policy, mcpArgString(args, "templateId"))
 		return mcpJSONText(created), err
 	case "delete_key":
 		if err := s.Store.DeleteRouterKey(mcpArgString(args, "id")); err != nil {
@@ -277,9 +307,16 @@ func (s *Server) runMCPTool(r *http.Request, name string, args map[string]any) (
 		return "", fmt.Errorf("combo not found")
 	case "search_activity":
 		items, total, err := s.Store.SearchLogs(mcpArgString(args, "query"), mcpArgString(args, "status"), mcpArgInt(args, "limit", 50), mcpArgInt(args, "offset", 0))
+		for i := range items {
+			items[i].RequestJSON = "" // prompts belong to their caller
+			items[i].ErrorMessage = scrubSecrets(items[i].ErrorMessage)
+		}
 		return mcpJSONText(map[string]any{"logs": items, "total": total}), err
 	case "get_activity":
 		item, err := s.Store.GetLog(int64(mcpArgInt(args, "id", 0)))
+		item.RequestJSON = ""
+		item.ErrorMessage = scrubSecrets(item.ErrorMessage)
+		item.RouteNote = scrubSecrets(item.RouteNote)
 		return mcpJSONText(item), err
 	case "export_activity":
 		items, _, err := s.Store.SearchLogs("", "", mcpArgInt(args, "limit", 500), 0)
@@ -349,8 +386,9 @@ func (s *Server) runMCPTool(r *http.Request, name string, args map[string]any) (
 			return "", err
 		}
 		guards, _ := s.Store.Guards()
+		guards.UpstreamProxy = scrubURLForDisplay(guards.UpstreamProxy)
 		logs, _ := s.Store.CountLogs()
-		return mcpJSONText(map[string]any{"features": features, "guards": guards, "logCount": logs, "address": s.Addr, "dataDir": s.DataDir}), nil
+		return mcpJSONText(map[string]any{"features": features, "guards": guards, "logCount": logs, "address": s.Addr}), nil
 	case "update_settings":
 		current, err := s.Store.Features()
 		if err != nil {
@@ -372,6 +410,7 @@ func (s *Server) runMCPTool(r *http.Request, name string, args map[string]any) (
 		return mcpJSONText(saved), err
 	case "get_guards":
 		guards, err := s.Store.Guards()
+		guards.UpstreamProxy = scrubURLForDisplay(guards.UpstreamProxy)
 		return mcpJSONText(guards), err
 	case "update_guards":
 		current, err := s.Store.Guards()
@@ -394,6 +433,7 @@ func (s *Server) runMCPTool(r *http.Request, name string, args map[string]any) (
 		if err := s.applyUpstreamProxy(saved.UpstreamProxy); err != nil {
 			return "", err
 		}
+		saved.UpstreamProxy = scrubURLForDisplay(saved.UpstreamProxy)
 		return mcpJSONText(saved), nil
 	case "compression_status":
 		features, _ := s.Store.Features()

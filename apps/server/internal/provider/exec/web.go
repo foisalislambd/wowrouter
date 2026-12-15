@@ -47,7 +47,7 @@ func grokWeb(ctx context.Context, model, secret string, body []byte) (int, strin
 	}
 	browserHeaders(req, "https://grok.com")
 	req.Header.Set("Cookie", cookieHeader(secret))
-	return readWeb(req, grokText)
+	return readWebKeys(req, "token", "message")
 }
 
 func grokText(body []byte) string {
@@ -125,7 +125,11 @@ func deepseekWeb(ctx context.Context, model, secret string, body []byte) (int, s
 		return 0, "", err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	raw := streamBody(ctx, resp.Body, resp.StatusCode, 8<<20, func(line string) {
+		var delta strings.Builder
+		collectKey([]byte(line), "content", &delta)
+		emitDelta(ctx, delta.String())
+	})
 	if resp.StatusCode >= 400 {
 		return resp.StatusCode, "", fmt.Errorf("deepseek web returned HTTP %d: %s", resp.StatusCode, clip(raw))
 	}
@@ -206,14 +210,7 @@ func claudeWeb(ctx context.Context, model, secret string, body []byte) (int, str
 	}
 	browserHeaders(req, "https://claude.ai")
 	req.Header.Set("Cookie", cookieHeader(secret))
-	return readWeb(req, func(body []byte) string {
-		var out strings.Builder
-		collectKey(body, "completion", &out)
-		if out.Len() == 0 {
-			collectKey(body, "text", &out)
-		}
-		return out.String()
-	})
+	return readWebKeys(req, "completion", "text")
 }
 
 func claudeOrg(ctx context.Context, secret string) (string, error) {
@@ -288,7 +285,11 @@ func readWeb(req *http.Request, parse func([]byte) string) (int, string, error) 
 		return 0, "", err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	ctx := req.Context()
+	delta := cumulativeLineDelta(parse)
+	raw := streamBody(ctx, resp.Body, resp.StatusCode, 8<<20, func(line string) {
+		emitDelta(ctx, delta(line))
+	})
 	if resp.StatusCode >= 400 {
 		return resp.StatusCode, "", fmt.Errorf("%s returned HTTP %d: %s", req.URL.Host, resp.StatusCode, clip(raw))
 	}
@@ -378,4 +379,37 @@ func intFrom(value any) int {
 	default:
 		return 0
 	}
+}
+
+// readWebKeys streams an NDJSON/SSE chat response, emitting the primary
+// key's deltas as lines arrive. The fallback key is only used when the
+// primary never appears, so it is held until EOF (then emitted whole).
+func readWebKeys(req *http.Request, primary, fallback string) (int, string, error) {
+	resp, err := webClient().Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	ctx := req.Context()
+	sawPrimary := false
+	raw := streamBody(ctx, resp.Body, resp.StatusCode, 8<<20, func(line string) {
+		var delta strings.Builder
+		collectKey([]byte(line), primary, &delta)
+		if delta.Len() > 0 {
+			sawPrimary = true
+			emitDelta(ctx, delta.String())
+		}
+	})
+	if resp.StatusCode >= 400 {
+		return resp.StatusCode, "", fmt.Errorf("%s returned HTTP %d: %s", req.URL.Host, resp.StatusCode, clip(raw))
+	}
+	var out strings.Builder
+	collectKey(raw, primary, &out)
+	if out.Len() == 0 {
+		collectKey(raw, fallback, &out)
+		if !sawPrimary {
+			emitDelta(ctx, out.String())
+		}
+	}
+	return resp.StatusCode, out.String(), nil
 }

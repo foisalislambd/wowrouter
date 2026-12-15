@@ -592,13 +592,28 @@ func (s *Server) consoleFeed(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) noteConsole(line string) {
 	s.consoleMu.Lock()
 	defer s.consoleMu.Unlock()
-	s.consoleLog = append(s.consoleLog, time.Now().UTC().Format(time.RFC3339)+" "+line)
+	s.consoleLog = append(s.consoleLog, time.Now().UTC().Format(time.RFC3339)+" "+scrubSecrets(line))
 	if len(s.consoleLog) > 80 {
 		s.consoleLog = s.consoleLog[len(s.consoleLog)-80:]
 	}
 }
 
+// webhookSem bounds concurrent webhook deliveries. addRouteLog
+// spawns one goroutine per log entry (fusion panels log per
+// sub-call), and each delivery can take 3s per hook: without a bound
+// a slow webhook endpoint piles up goroutines and connections in
+// proportion to request rate. Excess deliveries are dropped and
+// noted in the console feed rather than queued without limit.
+var webhookSem = make(chan struct{}, 16)
+
 func (s *Server) deliverWebhooks(input store.LogInput) {
+	select {
+	case webhookSem <- struct{}{}:
+		defer func() { <-webhookSem }()
+	default:
+		s.noteConsole("webhook delivery dropped: too many in flight")
+		return
+	}
 	hooks, err := s.Store.WebhookDeliveries()
 	if err != nil || len(hooks) == 0 || s.OpenAI == nil {
 		return
@@ -660,6 +675,9 @@ func (s *Server) allowRPM(keyID string, limit int) bool {
 		if at.After(cut) {
 			kept = append(kept, at)
 		}
+	}
+	if len(kept) == 0 {
+		delete(s.rpmHits, keyID)
 	}
 	if len(kept) >= limit {
 		s.rpmHits[keyID] = kept

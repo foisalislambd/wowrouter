@@ -35,6 +35,11 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 const MODEL_PAGE = 24;
+const inputClass = "input mt-1.5";
+const monoInputClass = "input mt-1.5 font-mono";
+const labelTextClass = "label";
+const primaryClass = "btn-primary";
+const secondaryClass = "btn-secondary";
 
 export default function ProviderPage() {
   const { slug = "" } = useParams();
@@ -442,12 +447,23 @@ export default function ProviderPage() {
   }
 
   if (!provider && !error) {
-    return <p className="text-sm text-gray-500">Loading provider…</p>;
+    return (
+      <div className="page-stack" role="status" aria-label="Loading provider…">
+        <div className="panel-card panel-card-body animate-pulse" aria-hidden="true">
+          <div className="h-5 w-40 rounded bg-gray-100 dark:bg-white/10" />
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <div className="h-10 rounded-lg bg-gray-100 dark:bg-white/10" />
+            <div className="h-10 rounded-lg bg-gray-100 dark:bg-white/10" />
+          </div>
+        </div>
+        <p className="hint">Loading provider…</p>
+      </div>
+    );
   }
 
   return (
-    <div>
-      <Link to={providersListPath()} className="mb-4 inline-flex items-center gap-1 text-sm font-medium text-gray-500 hover:text-gray-900 dark:hover:text-white">
+    <div className="page-stack">
+      <Link to={providersListPath()} className="btn-ghost -ml-2! self-start">
         <ArrowLeft className="h-4 w-4" />
         Providers
       </Link>
@@ -460,7 +476,7 @@ export default function ProviderPage() {
               href={provider.docsUrl}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5"
+              className="btn-secondary"
             >
               Docs
               <ExternalLink className="h-3.5 w-3.5" />
@@ -468,30 +484,34 @@ export default function ProviderPage() {
           ) : null
         }
       />
-      {health && (
-        <p className="mb-4 text-sm text-gray-500">
-          Stored calls: {health.requests} · errors {health.errors} · average latency {health.requests ? `${health.avgLatencyMs} ms` : "—"}
-        </p>
-      )}
-      {provider && (
-        <p className="mb-4 flex flex-wrap gap-2 text-xs font-medium tracking-wide uppercase">
-          <span className="rounded-full bg-gray-100 px-2 py-0.5 text-gray-600 dark:bg-white/10 dark:text-gray-300">{connectKindLabel(provider)}</span>
-          {unofficial(provider) && <span className="py-0.5 text-amber-700 dark:text-amber-300">Unofficial / experimental</span>}
-        </p>
-      )}
-      {error && <p className="mb-4 text-sm text-error-500">{error}</p>}
-      {notice && <p className="mb-4 text-sm text-success-600">{notice}</p>}
+      <div className="toolbar -mt-2! flex-wrap!">
+        {provider && <span className="badge">{connectKindLabel(provider)}</span>}
+        {provider && unofficial(provider) && (
+          <span className="badge text-amber-700! dark:text-amber-300!">Unofficial / experimental</span>
+        )}
+        {health && (
+          <>
+            <span className="badge">{health.requests} calls</span>
+            <span className="badge">{health.errors} errors</span>
+            <span className="badge">avg {health.requests ? `${health.avgLatencyMs} ms` : "—"}</span>
+          </>
+        )}
+      </div>
+      {error && <p className="text-sm break-words text-error-500" role="alert">{error}</p>}
+      {notice && <p className="text-sm break-words text-success-600" role="status">{notice}</p>}
 
       <section className="panel-card panel-card-body">
-        <div className="grid gap-4 lg:grid-cols-2">
+        <h2 className="section-title">Connection</h2>
+        <p className="hint mt-1">Endpoint and account routing for this provider.</p>
+        <div className="form-grid mt-4">
           <label className="block text-sm">
-            <span className="font-medium text-gray-700 dark:text-gray-200">
+            <span className={labelTextClass}>
               {provider?.slug === "gcore" ? "Deployment host" : "Base URL"}
               {provider?.slug === "gcore" ? " (required)" : ""}
             </span>
             {provider?.slug === "gcore" && (
-              <span className="mt-1 block text-xs leading-5 text-gray-500">
-                Copy the host from the Gcore console. It looks like https://model-DEPLOYMENT-PROJECT-ACCOUNT.ai.gcore.dev/v1. There is no default host.
+              <span className="hint mt-1 block" title="https://model-DEPLOYMENT-PROJECT-ACCOUNT.ai.gcore.dev/v1">
+                Copy the host from the Gcore console — no default host.
               </span>
             )}
             <input
@@ -500,71 +520,73 @@ export default function ProviderPage() {
               required={provider?.slug === "gcore"}
               placeholder={provider?.slug === "gcore" ? "https://model-….ai.gcore.dev/v1" : undefined}
               aria-label={provider?.slug === "gcore" ? "Deployment host" : "Base URL"}
-              className="mt-1.5 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 font-mono text-sm text-gray-900 outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
+              className={monoInputClass}
             />
           </label>
           <label className="block text-sm">
-            <span className="font-medium text-gray-700 dark:text-gray-200">Account order</span>
+            <span className={labelTextClass}>Account order</span>
             <select
               value={strategy}
               onChange={(event) => setStrategy(event.target.value)}
-              className="mt-1.5 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
+              className="select mt-1.5"
             >
               <option value="fill-first">Fill first — use the lowest priority until it fails</option>
               <option value="round-robin">Round robin — spread calls across accounts</option>
             </select>
           </label>
         </div>
-        <label className="mt-4 flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+        <label className="mt-4 flex min-h-10 cursor-pointer items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
           <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
           Provider enabled
         </label>
         <div className="mt-4 flex flex-wrap gap-2">
-          <button type="button" onClick={save} disabled={busy} className="rounded-lg bg-brand-500 px-3 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60">
+          <button type="button" onClick={save} disabled={busy} className={primaryClass}>
             Save
           </button>
-          <button type="button" onClick={test} disabled={busy} className="rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5">
+          <button type="button" onClick={test} disabled={busy} className={secondaryClass}>
             Test connection
           </button>
           {canLoadModels(provider?.protocol) && (
-            <button type="button" onClick={loadModels} disabled={busy} className="rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5">
+            <button type="button" onClick={loadModels} disabled={busy} className={secondaryClass}>
               Load models
             </button>
           )}
         </div>
-        <label className="mt-4 block text-sm">
-          <span className="font-medium text-gray-700 dark:text-gray-200">Test prompt</span>
+        <div className="form-grid mt-4">
+        <label className="block text-sm">
+          <span className={labelTextClass}>Test prompt</span>
           <input
             value={testPrompt}
             onChange={(event) => setTestPrompt(event.target.value)}
-            className="mt-1.5 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
+            className={inputClass}
           />
-          <span className="mt-1 block text-xs text-gray-500">Test connection sends this short prompt and shows the reply.</span>
+          <span className="hint mt-1 block">Sent by Test connection; reply is shown.</span>
         </label>
-        <label className="mt-4 block text-sm">
-          <span className="font-medium text-gray-700 dark:text-gray-200">Custom headers</span>
+        <label className="block text-sm">
+          <span className={labelTextClass}>Custom headers</span>
           <textarea
             value={headerText}
             onChange={(event) => setHeaderText(event.target.value)}
             rows={4}
             placeholder={'{\n  "X-Title": "WowRouter"\n}'}
-            className="mt-1.5 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-mono text-sm text-gray-900 outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
+            className="textarea mt-1.5 font-mono"
           />
-          <span className="mt-1 block text-xs text-gray-500">JSON object. These are added to this provider's requests. Built-in headers stay, and a name here replaces that built-in value.</span>
+          <span className="hint mt-1 block" title="Built-in headers stay; a name here replaces that value.">JSON object, added to this provider's requests.</span>
         </label>
+        </div>
       </section>
 
       {guide && (
-        <section className="panel-card panel-card-body mt-6">
+        <section className="panel-card panel-card-body">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-sm font-semibold text-gray-900 dark:text-white">{guide.title}</h2>
+            <h2 className="section-title">{guide.title}</h2>
             {guide.siteUrl && (
-              <a href={guide.siteUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm font-medium text-brand-600 hover:underline">
+              <a href={guide.siteUrl} target="_blank" rel="noreferrer" className="btn-ghost">
                 Open site <ExternalLink className="h-3.5 w-3.5" />
               </a>
             )}
           </div>
-          <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-gray-600 dark:text-gray-300">
+          <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-sm leading-6 break-words text-gray-600 dark:text-gray-300">
             {guide.steps.map((step) => (
               <li key={step}>{step}</li>
             ))}
@@ -580,25 +602,25 @@ export default function ProviderPage() {
                       ? `Not found on this computer${localStatus.detail ? `: ${localStatus.detail}` : ""}. Install it, sign in, then test again.`
                       : "Could not check for the local binary (server has no local-status endpoint yet). Install and sign in, then use Test connection."}
               </p>
-              {guide.installCommand && <p className="font-mono text-xs text-gray-700 dark:text-gray-200">Install: {guide.installCommand}</p>}
-              {guide.loginCommand && <p className="font-mono text-xs text-gray-700 dark:text-gray-200">Sign in: {guide.loginCommand}</p>}
+              {guide.installCommand && <p className="rounded-lg bg-gray-50 px-3 py-2 font-mono text-xs break-all text-gray-700 select-all dark:bg-white/5 dark:text-gray-200">Install: {guide.installCommand}</p>}
+              {guide.loginCommand && <p className="rounded-lg bg-gray-50 px-3 py-2 font-mono text-xs break-all text-gray-700 select-all dark:bg-white/5 dark:text-gray-200">Sign in: {guide.loginCommand}</p>}
               {slug === "zed" && (
-                <button type="button" onClick={importCredentials} disabled={busy} className="rounded-lg bg-brand-500 px-3 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60">
+                <button type="button" onClick={importCredentials} disabled={busy} className={primaryClass}>
                   Import from Zed keychain
                 </button>
               )}
             </div>
           )}
           {(guide.kind === "cookie" || guide.kind === "token") && (
-            <p className="mt-2 text-xs text-gray-500">Paste it in Accounts below, then Test connection. Driving a signed-in website from this router may violate that site's terms.</p>
+            <p className="hint mt-3" title="Driving a signed-in website from this router may violate that site's terms.">Paste in Accounts below, then Test connection.</p>
           )}
         </section>
       )}
 
       {(provider?.protocol === "oauth_device" || provider?.oauthFlow === "device" || provider?.oauthFlow === "pkce") && (
-        <section className="panel-card panel-card-body mt-6">
-          <h2 className="text-sm font-semibold text-gray-900 dark:text-white">{provider?.slug === "github-copilot" || provider?.slug === "ghe-copilot" ? "Sign in with GitHub" : "Sign in"}</h2>
-          <p className="mt-2 max-w-3xl text-sm text-gray-600 dark:text-gray-300">
+        <section className="panel-card panel-card-body">
+          <h2 className="section-title">{provider?.slug === "github-copilot" || provider?.slug === "ghe-copilot" ? "Sign in with GitHub" : "Sign in"}</h2>
+          <p className="mt-1 max-w-3xl text-sm leading-6 text-gray-600 dark:text-gray-300">
             {provider?.slug === "github-copilot" || provider?.slug === "codex" || provider?.slug === "xai-oauth" || provider?.slug === "kimi-coding" || provider?.slug === "anthropic" || provider?.slug === "antigravity" || provider?.slug === "agy"
               ? "Leave the client id empty. WowRouter uses the same public client as the official CLI. Enter one, or set the provider's environment variable, only when you want a different app."
               : provider?.oauthFlow === "pkce"
@@ -611,27 +633,27 @@ export default function ProviderPage() {
             </p>
           )}
           <div className="mt-4 flex flex-wrap items-end gap-3">
-            <label className="block min-w-64 flex-1 text-sm">
-              <span className="font-medium text-gray-700 dark:text-gray-200">OAuth client id</span>
+            <label className="block min-w-0 flex-1 basis-64 text-sm">
+              <span className={labelTextClass}>OAuth client id</span>
               <input
                 value={clientId}
                 onChange={(event) => setClientId(event.target.value)}
                 placeholder="Iv1.…"
                 autoComplete="off"
-                className="mt-1.5 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 font-mono text-sm text-gray-900 outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
+                className={monoInputClass}
               />
             </label>
-            <button type="button" onClick={signIn} disabled={busy} className="h-10 rounded-lg bg-brand-500 px-3 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60">
+            <button type="button" onClick={signIn} disabled={busy} className={primaryClass}>
               {provider?.oauthFlow === "pkce" ? "Open sign-in" : "Start device sign-in"}
             </button>
           </div>
           {pasteLogin && (
             <div className="mt-4">
               <label className="block text-sm">
-                <span className="font-medium text-gray-700 dark:text-gray-200">Callback URL or code</span>
-                <textarea value={callbackURL} onChange={(event) => setCallbackURL(event.target.value)} rows={3} placeholder="Paste the full URL from the address bar, or the code it contains" className="mt-1.5 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-mono text-sm dark:border-gray-700 dark:bg-white/5 dark:text-white" />
+                <span className={labelTextClass}>Callback URL or code</span>
+                <textarea value={callbackURL} onChange={(event) => setCallbackURL(event.target.value)} rows={3} placeholder="Paste the full URL from the address bar, or the code it contains" className="textarea mt-1.5 font-mono" />
               </label>
-              <button type="button" onClick={finishPaste} disabled={busy} className="mt-3 rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5">
+              <button type="button" onClick={finishPaste} disabled={busy} className={`${secondaryClass} mt-3`}>
                 Save sign-in
               </button>
             </div>
@@ -640,13 +662,13 @@ export default function ProviderPage() {
             <div className="mt-4 rounded-lg border border-gray-200 p-3 text-sm dark:border-gray-700">
               <p className="text-gray-600 dark:text-gray-300">
                 Open{" "}
-                <a href={device.verificationUri} target="_blank" rel="noreferrer" className="font-medium text-brand-600 hover:underline">
+                <a href={device.verificationUri} target="_blank" rel="noreferrer" className="font-medium break-all text-brand-600 hover:underline">
                   {device.verificationUri}
                 </a>{" "}
                 and enter this code:
               </p>
-              <p className="mt-2 font-mono text-lg tracking-widest text-gray-900 dark:text-white">{device.userCode}</p>
-              <button type="button" onClick={finishSignIn} disabled={busy} className="mt-3 rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5">
+              <p className="mt-2 font-mono text-lg tracking-widest break-all text-gray-900 select-all dark:text-white">{device.userCode}</p>
+              <button type="button" onClick={finishSignIn} disabled={busy} className={`${secondaryClass} mt-3`}>
                 I've signed in
               </button>
             </div>
@@ -655,9 +677,9 @@ export default function ProviderPage() {
       )}
 
       {provider?.protocol === "session_token" && !guide && (
-        <section className="panel-card panel-card-body mt-6">
-          <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Paste an access token</h2>
-          <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-gray-600 dark:text-gray-300">
+        <section className="panel-card panel-card-body">
+          <h2 className="section-title">Paste an access token</h2>
+          <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-sm leading-6 break-words text-gray-600 dark:text-gray-300">
             <li>Sign in at copilot.microsoft.com in your browser.</li>
             <li>Open DevTools, then Network, and pick a chat request.</li>
             <li>Copy only the value after Bearer in the Authorization header.</li>
@@ -667,41 +689,41 @@ export default function ProviderPage() {
       )}
 
       {provider?.protocol === "executor" && !guide && (
-        <section className="panel-card panel-card-body mt-6">
-          <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Connect this provider</h2>
-          <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-gray-600 dark:text-gray-300">
+        <section className="panel-card panel-card-body">
+          <h2 className="section-title">Connect this provider</h2>
+          <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-sm leading-6 break-words text-gray-600 dark:text-gray-300">
             {executorSteps(provider.slug).map((step) => (
               <li key={step}>{step}</li>
             ))}
           </ol>
-          <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
+          <p className="mt-2 text-sm leading-6 break-words text-gray-600 dark:text-gray-300">
             Save the credential, then use Test connection. Web-login calls use a Chrome TLS fingerprint. Driving a signed-in website from this router may violate that site's terms.
           </p>
         </section>
       )}
 
       {provider?.protocol === "unsupported" && !guide && (
-        <section className="panel-card panel-card-body mt-6">
-          <h2 className="text-sm font-semibold text-gray-900 dark:text-white">No stable session API</h2>
-          <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
+        <section className="panel-card panel-card-body">
+          <h2 className="section-title">No stable session API</h2>
+          <p className="mt-2 text-sm leading-6 break-words text-gray-600 dark:text-gray-300">
             {provider.summary || "This site expects a browser session, a captcha, or a private websocket. Driving a signed-in website from this router may violate that site's terms."}
           </p>
         </section>
       )}
 
-      <section className="panel-card panel-card-body mt-6">
+      <section className="panel-card panel-card-body">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Accounts</h2>
-          <p className="text-xs text-gray-500">{accounts.length} saved</p>
+          <h2 className="section-title">Accounts</h2>
+          <span className="badge">{accounts.length} saved</span>
         </div>
         <div className="mt-4 space-y-2">
           {accounts.length === 0 ? (
-            <p className="text-sm text-gray-500">
-              {provider?.keyOptional ? "No account yet. This provider can run without one." : "No account yet."}
+            <p className="empty-state">
+              {provider?.keyOptional ? "No account yet — this provider can run without one." : "No account yet."}
             </p>
           ) : (
             accounts.map((account) => (
-              <div key={account.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 px-3 py-2 dark:border-gray-700">
+              <div key={account.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 px-3 py-2.5 transition hover:border-gray-300 dark:border-gray-700 dark:hover:border-gray-600">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium text-gray-900 dark:text-white">{account.name}</p>
                   <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-500">
@@ -724,7 +746,7 @@ export default function ProviderPage() {
                             })
                             .catch((err: Error) => setError(err.message));
                         }}
-                        className="h-7 w-16 rounded-md border border-gray-200 bg-white px-2 text-xs text-gray-900 dark:border-gray-700 dark:bg-white/5 dark:text-white"
+                        className="input h-8! w-16! px-2! py-1! text-xs!" aria-label="Account priority"
                       />
                     </label>
                     {account.apiKeyHint ? <span>{account.apiKeyHint}</span> : null}
@@ -732,13 +754,13 @@ export default function ProviderPage() {
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={() => toggleAccount(account)} className={`rounded-full px-3 py-1 text-xs font-medium ${account.enabled ? "bg-brand-500 text-white" : "bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-gray-300"}`}>
+                  <button type="button" onClick={() => toggleAccount(account)} className={`min-h-9 rounded-full px-3.5 text-xs font-medium transition focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none ${account.enabled ? "bg-brand-500 text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-white/10 dark:text-gray-300 dark:hover:bg-white/15"}`}>
                     {account.enabled ? "On" : "Off"}
                   </button>
-                  <button type="button" onClick={() => testAccount(account)} disabled={busy} className="rounded-lg border border-gray-200 px-3 py-1 text-xs font-medium text-gray-700 disabled:opacity-60 dark:border-gray-700 dark:text-gray-200">
+                  <button type="button" onClick={() => testAccount(account)} disabled={busy} className="btn-secondary min-h-9! px-3! text-xs!">
                     Test
                   </button>
-                  <button type="button" onClick={() => removeAccount(account)} className="rounded-lg border border-gray-200 px-3 py-1 text-xs font-medium text-gray-700 dark:border-gray-700 dark:text-gray-200">
+                  <button type="button" onClick={() => removeAccount(account)} className="btn-secondary min-h-9! px-3! text-xs!">
                     Remove
                   </button>
                 </div>
@@ -747,39 +769,44 @@ export default function ProviderPage() {
           )}
         </div>
         {guide?.kind === "local" && guide.credentialLabel === "—" ? (
-          <p className="mt-4 text-sm text-gray-500">No credential to paste — this provider uses the local app or CLI above.</p>
+          <p className="hint mt-4">No credential to paste — uses the local app / CLI above.</p>
         ) : (
         <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_1.4fr_auto] lg:items-end">
           <label className="block text-sm">
-            <span className="font-medium text-gray-700 dark:text-gray-200">Name</span>
+            <span className={labelTextClass}>Name</span>
             <input
               value={accountName}
               onChange={(event) => setAccountName(event.target.value)}
               placeholder={`Account ${accounts.length + 1}`}
-              className="mt-1.5 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
+              className={inputClass}
             />
           </label>
           <label className="block text-sm">
-            <span className="font-medium text-gray-700 dark:text-gray-200">{credentialLabel(provider)}</span>
+            <span className={labelTextClass}>{credentialLabel(provider)}</span>
             <input
               type="password"
               value={accountKey}
               onChange={(event) => setAccountKey(event.target.value)}
               placeholder={credentialPlaceholder(provider)}
               autoComplete="off"
-              className="mt-1.5 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 font-mono text-sm text-gray-900 outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
+              className={monoInputClass}
             />
           </label>
-          <button type="button" onClick={addAccount} disabled={busy} className="h-10 rounded-lg bg-brand-500 px-3 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60">
+          <button type="button" onClick={addAccount} disabled={busy} className={primaryClass}>
             Add account
           </button>
         </div>
         )}
       </section>
 
-      <section className="mt-6">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Models</h2>
+      <section>
+        <div className="toolbar mb-3 flex-wrap! justify-between!">
+          <h2 className="section-title">
+            Models{" "}
+            <span className="font-normal text-gray-500">
+              {models.length} of {modelTotal}
+            </span>
+          </h2>
           <label className="relative block w-full sm:w-72">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-gray-400" />
             <input
@@ -787,13 +814,13 @@ export default function ProviderPage() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search models"
-              className="h-10 w-full rounded-lg border border-gray-200 bg-white pr-9 pl-9 text-sm text-gray-900 outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
+              className="input w-full pr-9! pl-9!"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => setQuery("")}
-                className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1 text-gray-400 hover:text-gray-700 dark:hover:text-white"
+                className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none dark:hover:bg-white/10 dark:hover:text-white"
                 aria-label="Clear model search"
               >
                 <X className="h-3.5 w-3.5" />
@@ -801,12 +828,9 @@ export default function ProviderPage() {
             )}
           </label>
         </div>
-        <p className="mb-3 text-sm text-gray-500">
-          {models.length} of {modelTotal}
-        </p>
         <div className="panel-card overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full table-fixed text-left text-sm">
+          <div className="table-wrap">
+            <table className="w-full min-w-[640px] table-fixed text-left text-sm">
               <thead className="border-b border-gray-200 text-xs tracking-wide text-gray-500 uppercase dark:border-gray-800">
                 <tr>
                   <th className="w-[34%] px-4 py-3 font-medium">Model</th>
@@ -819,13 +843,13 @@ export default function ProviderPage() {
               <tbody>
                 {modelsLoading && models.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-6 text-sm text-gray-500">
+                    <td colSpan={5} className="empty-state">
                       Loading models…
                     </td>
                   </tr>
                 ) : models.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-6 text-sm text-gray-500">
+                    <td colSpan={5} className="empty-state">
                       {debounced ? "No models match that search." : "This provider has no models yet."}
                     </td>
                   </tr>
@@ -833,7 +857,7 @@ export default function ProviderPage() {
                 {models.map((model) => {
                   const blurb = modelNote(model.description);
                   return (
-                  <tr key={model.id} className="border-b border-gray-100 last:border-0 dark:border-gray-800">
+                  <tr key={model.id} className="border-b border-gray-100 transition last:border-0 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-white/5">
                     <td className="max-w-0 px-4 py-3">
                       <div className="flex min-w-0 items-center gap-2">
                         <p title={model.displayName} className="truncate font-medium text-gray-900 dark:text-white">
@@ -874,10 +898,10 @@ export default function ProviderPage() {
                         type="button"
                         aria-pressed={model.active}
                         onClick={() => toggle(model)}
-                        className={`rounded-full px-3 py-1 text-xs font-medium ${
+                        className={`min-h-9 rounded-full px-3.5 text-xs font-medium transition focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none ${
                           model.active
                             ? "bg-brand-500 text-white"
-                            : "bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-gray-300"
+                            : "bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-white/10 dark:text-gray-300 dark:hover:bg-white/15"
                         }`}
                       >
                         {model.active ? "On" : "Off"}
@@ -891,7 +915,7 @@ export default function ProviderPage() {
           </div>
         </div>
         <div ref={bottomRef} className="h-8" />
-        {modelsPaging && <p className="text-sm text-gray-500">Loading more models…</p>}
+        {modelsPaging && <p className="hint py-2 text-center" role="status">Loading more models…</p>}
       </section>
     </div>
   );

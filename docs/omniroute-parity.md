@@ -2,7 +2,7 @@
 
 This table lists every page under OmniRoute `src/app/(dashboard)/dashboard/**/page.tsx` on the cheaper-inference/OmniRoute tree, plus the sidebar groups in `src/shared/constants/sidebarVisibility/sections.ts`. WowRouter reimplements the behavior. It does not copy OmniRoute's files.
 
-Count: **124** dashboard page routes. All **124** have a working WowRouter page or a section of one. The 13 formerly skipped safety-sensitive pages (MITM, relay, plugins, radar, leaderboard, embedded services) now exist behind off-by-default Settings toggles with warnings; see "Safety-gated features" below. The panel password is still off until Settings turns it on.
+Count: **124** dashboard page routes, plus `/dashboard/providers/chatgpt/connect` mapped in this PR. All of them have a working WowRouter page or a section of one. The 13 formerly skipped safety-sensitive pages (MITM, relay, plugins, radar, leaderboard, embedded services) now exist behind off-by-default Settings toggles with warnings; see "Safety-gated features" below. The panel password is still off until Settings turns it on.
 
 WowRouter groups the pages so the sidebar stays short. A row that says "section of" is the same feature, reached from that page.
 
@@ -17,6 +17,7 @@ WowRouter groups the pages so the sidebar stays short. A row that says "section 
 | `/dashboard/providers` | `/providers` | Keys, base URLs, accounts |
 | `/dashboard/providers/new` | `/providers` | Providers come from the catalog. There is no blank custom row |
 | `/dashboard/providers/[id]` | `/providers/:slug` | Enable, test, models, device sign-in, token paste |
+| `/dashboard/providers/chatgpt/connect` | `/providers/chatgpt` | ChatGPT connect flow on the provider page (session cookie, optional browser transport) |
 | `/dashboard/models` | `/models` | Cross-provider search |
 | `/dashboard/combos` | `/routing` | Named combos and strategies, including quota strategies |
 | `/dashboard/combos/[id]` | `/routing` | Edit the same combo |
@@ -181,6 +182,10 @@ The catalog also includes the OpenAI-compatible providers that were in OmniRoute
 - **MCP** covers provider CRUD, key management, combo/strategy management, activity search/export, webhooks, cache, quota, settings, compression, and health. Mutating tools require a panel password, a signed-in session, and a localhost Host (DNS-rebinding names and foreign Origins are rejected).
 - **CLI** (`wowrouter` and the legacy `airoute` alias) covers providers, keys, combos, strategies, activity, webhooks, cache, quota, settings, and compression, with `--json` on every command.
 
+## Guardrails
+
+- **PII masking, credential masking, prompt-injection detection** run on chat requests (`/v1/chat/completions`, `/v1/messages`, `/v1/responses`) and responses, including SSE bodies. Injection detection defaults to warn-only (`X-WowRouter-Guardrails` header, rule names and severities only); masking is opt-in; blocking requires `injectionMode: "block"` and answers 400 `SECURITY_001`. Configure globally, per router key, or per combo in Settings or `/api/guardrails/*`; env defaults `PII_REDACTION_ENABLED`, `PII_RESPONSE_SANITIZATION`, `CREDENTIAL_REDACTION_ENABLED`, `INJECTION_GUARD_MODE`, `INPUT_SANITIZER_BLOCK_THRESHOLD`. Response masking buffers streamed replies until the upstream finishes. The reversible PII token vault and media/agent guardrail bridges are not ported.
+
 ## Safety-gated features
 
 These exist but are **off by default**. Turning any of them on requires a panel password first. State-changing `/api` and `/mcp` requests are accepted only from a literal loopback Host (`localhost`, `127.0.0.1`, `::1`); a DNS-rebinding name, a decimal IP, or a foreign Origin/Referer is rejected. The public `/v1` gateway is unchanged and still uses the router key.
@@ -196,12 +201,74 @@ These exist but are **off by default**. Turning any of them on requires a panel 
 
 - The 44 previously-off providers are fixture-tested against OmniRoute's request shapes (request building and stream parsing). **No live-account verification has been done**; each needs a Test connection with a real account before it can be called proven. Some sites may answer a datacenter IP or a non-browser TLS fingerprint with a captcha/challenge; the executors surface that as a clear error instead of fake success.
 - ChatGPT web / chatgpt-web-codex need the optional browser transport for the DOM flow, answer with the account-default model, and the Codex tool tunnel is not implemented (chat text only). Gemini web answers with the account-default model. Muse Spark fresh token minting is browser-only; paste the `ecto1:` token. Z.ai needs a fresh captcha parameter or the browser transport. MaxAI signing is device-bound and may 403 from a datacenter IP. Twinmind refresh needs `firebaseApiKey` in the credential or `TWINMIND_FIREBASE_API_KEY`.
-- Text-only executor results: tool calls are not emulated for web-login providers, and reasoning/citations are dropped where the site returns them separately.
+- Web/local executors stream incrementally when the upstream streams (SSE/NDJSON line deltas, Connect/EventStream frames, WebSocket/ACP/app-server deltas); providers whose upstream is whole-JSON, polling, browser-DOM, or plain text with in-band error markers (poe-web, promptql, blackbox-web, chatplayground, t3-web, command-code primary, chatgpt-web, muse-spark-web, tinycms-web, auggie, zcode) deliver one final chunk. Tool calling is emulated OmniRoute-style for text-only executors: the tool catalog is injected into the prompt, `<tool_call>{json}</tool_call>` blocks are parsed back into `tool_calls` (unknown names dropped), prior tool calls/results are rendered into the transcript, and `WOWROUTER_PROMPT_EMULATE_TOOLS=0` disables it. Reasoning/citations are still dropped where the site returns them separately.
 - LLMLingua/OmniGlyph real execution needs the owner to run sidecars; downloaded LLMLingua weights alone do not execute without an ONNX runtime sidecar.
+
+### Audit residual risks (accepted, not fixed in this pass)
+
+A security/reliability audit of this unreleased tree fixed the findings it could fix safely and left the following residual risks, recorded here so they are not mistaken for guarantees:
+
+- **OIDC allow-list.** OIDC sign-in is restricted to an allow-list of emails (`*@domain` allowed) and/or subjects (`sub`), saved in Settings or set with `WOWROUTER_OIDC_ALLOWED_EMAILS` / `WOWROUTER_OIDC_ALLOWED_SUBJECTS` (unioned); the callback rejects anyone else before creating a session, and an explicitly unverified email never matches. Enabling OIDC now requires a non-empty allow-list. Setups enabled before the allow-list existed keep working with an empty list — any account the issuer authenticates can still sign in — and the panel shows a warning until a list is saved. There is no group claim support.
+- **A passkey sign-in bypasses TOTP.** WebAuthn login does not additionally require a TOTP code; user verification (PIN/biometric) is now `required` and the UV flag is checked on registration and login, so presence-only authenticators are refused. A stolen authenticator plus its PIN/biometric is therefore a full panel login; TOTP only hardens the password path.
+- **Legacy unowned files and batches are shared.** Files/batches created before per-key ownership was recorded have no owning router key and remain visible/usable across router keys. New uploads/jobs are owned by their key; treat pre-existing unowned rows as shared data, and delete/re-upload anything that must be key-private.
+- **The model list is not allow-list filtered.** `GET /v1/models` (and related listing/query surfaces) can show models outside a router key's model/provider allow-list. The allow-list is enforced when a call is made, not by hiding model names from listing; do not treat the catalog as secret from key holders.
+- **The operator is trusted for provider/key updates.** Anyone with panel/admin access can change provider base URLs, credentials, and router keys (including pointing a provider at another host). There is no second approver, signed config, or per-change confirmation for these updates beyond the session and loopback/remote-bind gates; a compromised admin session is a full router compromise.
+- **Docker has a remote-bind exemption.** The container image may bind a non-loopback address inside the container without the `--allow-remote` / `WOWROUTER_ALLOW_REMOTE=1` opt-in that a bare binary requires, because port publishing is the operator's explicit act. Publishing the port therefore exposes the panel/API exactly as configured — set the panel password and a router key before publishing, and do not publish to an untrusted network without TLS/a proxy in front.
+- **Enabling a safety-gated feature needs an admin session with a panel password set, but no password re-entry or one-time token — except shell exec.** Turning on MITM, relay, plugins, local CLI executors, and similar toggles does not re-prompt for the password and does not issue a one-time confirmation token; only shell launch keeps its server-issued one-time token bound to the exact command. An unattended signed-in admin session can enable these features.
+- **Webhook URLs may be `https` to private IPs.** Webhook delivery allows HTTPS destinations on private/loopback addresses (plain `http` and cloud metadata endpoints stay refused), so an admin-configured webhook can reach internal HTTPS services. Only admins can configure webhooks; do not grant panel access to anyone you would not trust to call internal services.
+- **Global guard RPM limits apply to chat only.** The global guardrail/rate-limit requests-per-minute ceiling covers the chat surfaces (`/v1/chat/completions`, `/v1/messages`, `/v1/responses`); other routes (media, audio, embeddings, files, batches, search, etc.) are bounded by their own per-key limits/budgets, not by the global guard RPM.
+- **The semantic cache is lexical, not semantic in the embedding sense.** It matches by TF-IDF/cosine over tokens, so paraphrases with different wording miss and lexically similar but meaningfully different prompts can hit. It stays off by default with non-streaming/low-temperature/no-tools eligibility gates; do not rely on it where a wrong-but-similar cached answer is unacceptable.
+- **Live-account behaviour is unverified.** As noted above, the new/changed providers, web executors, tunnel services, and authenticator flows are fixture-tested only; no live provider account, tunnel service, or real authenticator has been exercised for this unreleased tree. Run Test connection with a real account (and a real passkey/TOTP enrolment) before relying on any of them.
+
+## Panel i18n, observability, and packaging
+
+Implemented in this PR, with these caveats:
+
+- **Panel i18n**: the translation framework plus Bangla and the main languages from OmniRoute's bundles. Not every panel string is translated yet; untranslated strings fall back to English.
+- **Observability**: Prometheus `/metrics`, `/livez`, and `/readyz`, plus systemd `sd_notify` (active only when systemd sets `NOTIFY_SOCKET`, as usual). `GET /health` is unchanged. Scrape `/metrics` for the exact series names rather than assuming a fixed set.
+- **Packaging**: a PWA manifest for the panel (install prompt; no offline mode is claimed), `flake.nix` (builds the Go server and a Go + Node dev shell; the panel is still built with npm — see `docs/docker.md`), and `fly.toml` (Fly.io deploy of the Docker image; set the panel password immediately after the first deploy, before adding keys).
+- **ChatGPT connect route**: `/dashboard/providers/chatgpt/connect` maps to the ChatGPT provider connect flow in the panel (see the route table above).
+
+## OmniRoute gaps v2 status
+
+Status of the post-1.9.0 gap list (the `feat/omniroute-gaps-v2` work, unreleased). "Implemented" means the code path exists and is covered by unit/fixture tests in this repo; it does **not** mean live-verified against a real provider account, tunnel service, or authenticator — no such live verification has been done for these slices. Risky features stay off by default and keep the 1.9.0 safety model (loopback Host/Origin checks, panel password required before enabling, server-issued one-time tokens).
+
+### High
+
+- **Guardrails** — implemented. PII masking, credential masking, and prompt-injection detection (warn by default, optional block) on chat requests and responses, configurable globally, per router key, and per combo from Settings or `/api/guardrails/*`; env defaults are listed in the README. Limits: response masking buffers streamed replies; the reversible PII token vault and media/agent guardrail bridges are not ported (see "Guardrails" above).
+- **Missing API routes** — implemented, fixture-tested against fake upstreams. `/v1/completions`, `/v1/moderations`, `/v1/search`, `/v1/images/edits`, `/v1/images/upscale`, `/v1/audio/translations`, `/v1/ocr`, `/v1/music*`, `/v1/ws` (WebSocket), Ollama-style `/api/chat` + `/api/generate` + `/api/tags`, Gemini-native `/v1beta/models/*` (`generateContent`/`streamGenerateContent`), `/v1/models/{id}`, `/v1/responses/*` sub-paths, `/v1/providers/{p}/…` passthrough, and batch list/cancel. A route forwards only to a configured provider that can actually serve it and otherwise returns a clear error; nothing fabricates scores or results. Media routes refuse providers whose private session-cookie or generation-only protocol cannot serve the request. No live provider verification yet.
+- **Per-key access control** — implemented. Scopes, model/provider allow-lists, key templates, per-key RPM/TPM limits, and expiry dates alongside the existing budget, in the panel Keys page, `/api/keys` + `/api/key-templates`, CLI `keys`, and MCP `create_key`. Empty scopes/allow-lists stay unrestricted, so existing keys keep working.
+- **Web executors** — implemented, fixture-tested. Web-login/local executors stream incrementally (SSE) where the upstream streams instead of buffering the whole body, and tool calling is emulated OmniRoute-style for text-only executors (tool catalog injected into the prompt, `<tool_call>` blocks parsed back; `WOWROUTER_PROMPT_EMULATE_TOOLS=0` disables). Providers whose upstream is whole-JSON, polling, browser-DOM, or plain text still deliver one final chunk (listed under "Honest limits"). No live-account verification yet.
+- **Suspect-row executors** — implemented, fixture-tested only; see "Suspect providers" below, which is unchanged. No live-account verification yet.
+- **Remote use** — implemented. Optional non-loopback bind (`--allow-remote` / `WOWROUTER_ALLOW_REMOTE=1`) refused unless a panel password (or OIDC) is set and a router API key exists; tunnels via already-installed `cloudflared` / `tailscale` / `ngrok` binaries (never downloaded; `WOWROUTER_*_BIN` overrides the lookup); encrypted config sync export/import (PBKDF2-SHA256 + AES-256-GCM, secrets never included). See [remote.md](remote.md). Limits: no TLS in the binary (use a reverse proxy, tunnel, or Tailscale on untrusted networks); cloudflared/ngrok quick tunnels are public; tunnels do not survive a restart (tailscale serve does); there is no hosted sync service — the encrypted bundle is a file you move yourself. Not live-verified against the real tunnel services.
+
+### Medium
+
+- **Custom providers** — implemented. OpenAI- and Anthropic-compatible provider nodes (`/api/provider-nodes` CRUD, Test connection, Discover models) with a panel page; models are called as `slug/model`. Keys are stored encrypted and never returned; `http` base URLs are accepted only for localhost/private/LAN hosts and cloud metadata endpoints are refused. See [custom-providers.md](custom-providers.md).
+- **CLI parity** — implemented for the listed commands, all with `--json`: `setup-claude`/`setup-opencode`/`setup-codex` (plan-only without `--yes`), `backup`/`restore`, `sync`, `tunnel`, `doctor`, `update`, `serve`, `repl`, `eval`, `simulate`, `oauth`, `resilience`, `translator`, on top of the earlier management commands. Limits: `simulate` is a client-side routing estimate (no server endpoint); `update --yes` shells out to `npm install -g`. This is parity for the named commands, not a claim that every OmniRoute CLI command exists.
+- **MCP parity** — implemented for the listed tools: memory (`memory_*`), `skills_execute`, CCR store (`ccr_*`), pool/session stats, `web_search`, `web_fetch`, `x_search`, `perplexity_research`, `simulate_route`, `explain_route`, `test_combo`, `best_combo_for_task`, `pick_fastest_model`, `tool_search`, `set_budget_guard`, `set_resilience_profile`, `sync_pricing` (`WOWROUTER_PRICING_URL` overrides the default LiteLLM prices file), and `radar_catalog`. Mutating tools keep the panel-password + signed-in session + localhost Host gate. `web_search`/`x_search`/`perplexity_research` need a configured provider that can serve them; they are fixture-tested, not live-verified.
+- **Routing** — implemented. Auto sub-strategies `rules`, `eco`, `sla-aware`, `nadir`, and `decision`; admission lanes, session affinity, account pools, and session pools; STRICT_ZERO_COST (setting or `WOWROUTER_STRICT_ZERO_COST=1`); model-capability overrides. Everything is off by default except admission caps being ready.
+- **Compression** — implemented. Stacked pipelines with per-combo plans (`/api/compression/plans`), fidelity/risk gates that keep the original body when a plan is too destructive, cache-aware plans, a CCR store (`/api/compression/ccr`), an eval harness (`/api/compression/eval`), and an adaptive context budget. Steps fail open: a failing sidecar step leaves the text untouched and records a warning. Sidecar-backed modes still need their sidecars (see "Honest limits").
+- **Caching** — implemented. Semantic cache (lexical TF-IDF/cosine matching, off by default, non-streaming/low-temperature/no-tools eligibility gates), prompt/`cache_control` prefix-cache annotation, and `Idempotency-Key` replay on chat POSTs (on by default, 24h TTL). The semantic cache is lexical, not embedding-based.
+- **Security** — implemented, off by default. TOTP 2FA, WebAuthn passkeys, and RBAC panel users (`/api/security/*`); enabling any of it requires the panel password plus an admin session, and challenges are server-issued one-time tokens. Limits: passkeys are ES256 (P-256) with attestation `none` only — no RS256/EdDSA, no attestation-statement verification, no MDS; WebAuthn needs a secure context (`http://localhost` counts, other plain-http hosts do not); no real authenticator has been exercised — tests use generated P-256 fixtures.
+- **Backups** — implemented. Database backup/snapshot list, create, download, upload, delete, and restore from the panel, `/api/backups/*`, and CLI `backup`. Restore is staged and applies on the next server start, never under the running database; restore/upload require the panel password to be on.
+
+### Low
+
+- **Panel i18n** — implemented: framework plus Bangla and the main OmniRoute bundle languages (ar, bn, de, es, fr, hi, id, ja, ko, pt, ru, tr, zh). Not every panel string is translated yet; untranslated strings fall back to English.
+- **Observability** — implemented. Prometheus `/metrics`, `/livez`, `/readyz`, and systemd `sd_notify` (no-op without `NOTIFY_SOCKET`). `GET /health` is unchanged.
+- **Packaging** — implemented. PWA manifest for the panel (`manifest.webmanifest` with 192/512 PNG icons plus the SVG favicon, and a service worker that caches only the app shell — API/router responses are never cached), `flake.nix`, and `fly.toml`. No offline mode is claimed beyond the cached shell.
+- **Panel** — `/dashboard/providers/chatgpt/connect` maps to the ChatGPT provider connect flow; new features have panel pages/sections (custom providers, guardrails, key access control, remote use, backups, security).
+- **Docs** — `docs/docker.md` no longer claims there is no browser image and shows the current tag; this file carries the v2 status; the 11 suspect providers keep their honest statuses below.
+- **Tests** — tests added for `agy` and the `web_c2`/`web_c3`/`web_c4` executors, plus a live-test harness (`WOWROUTER_LIVE_<SLUG>_SECRET` / `WOWROUTER_LIVE_MODEL`) that skips cleanly when credential env vars are absent, including in CI. The harness existing is not live verification; it has to be run with real credentials to prove anything.
+
+## Suspect providers
+
+These 11 rows were plain `openai_chat` catalog entries where OmniRoute uses a bespoke executor (or, for `dario`, had no slug at all). The bespoke executors have now been ported, so each row below is flipped to `working` with its executor in place (`gitlab-duo` now uses the same executor as `gitlab`). They are fixture-tested only: **no live-account verification yet** — run Test connection with a real account before relying on one.
 
 ## Every OmniRoute provider
 
-This table is the OmniRoute audit (490 rows, one duplicated baidu-qianfan row) plus the providers found missing from the catalog (baidu, qianfan, apito, teamorouter, lightning-ai, uncensored-chat). `working` means a chat or media call uses a real protocol for that provider. The 44 previously-off providers now have executors; they are fixture-tested against OmniRoute's request shapes but have **no live-account verification yet** — run Test connection with a real account before relying on one. Web-login providers drive a signed-in website session, which may violate those sites' terms; the owner accepted that risk.
+This table is the OmniRoute audit (490 rows, one duplicated baidu-qianfan row) plus the providers found missing from the catalog (baidu, qianfan, apito, teamorouter, lightning-ai, uncensored-chat), and `dario`, added in this PR. `working` means a chat or media call uses a real protocol for that provider. The suspect-provider rows (see "Suspect providers" above) are fixture-tested with **no live-account verification yet**. The 44 previously-off providers now have executors; they are fixture-tested against OmniRoute's request shapes but have **no live-account verification yet** — run Test connection with a real account before relying on one. Web-login providers drive a signed-in website session, which may violate those sites' terms; the owner accepted that risk.
 
 | Provider | Status | Detail |
 | --- | --- | --- |
@@ -341,6 +408,7 @@ This table is the OmniRoute audit (490 rows, one duplicated baidu-qianfan row) p
 | `devin` | working | Protocol `cloud_agent`. Devin. |
 | `devin-cli` | working | Protocol `executor`. Local Devin CLI (`devin auth login`; CLI_DEVIN_BIN overrides). Fixture-tested; no live-account verification yet. |
 | `devin-cli-agentic` | working | Protocol `executor`. Local Devin CLI in an isolated DEVIN_AGENTIC_HOME. Fixture-tested; no live-account verification yet. |
+| `dario` | working | Protocol `executor`. Local @askalf/dario proxy (Claude Pro/Max subscription), default http://127.0.0.1:3456, DARIO_HOST/DARIO_PORT or pasted base URL; clear error when not running. Fixture-tested; no live verification yet. |
 | `devin-desktop` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `dgrid` | working | Protocol `openai_chat`. DGrid. |
 | `dify` | working | Protocol `openai_chat`. Dify. |
@@ -372,7 +440,7 @@ This table is the OmniRoute audit (490 rows, one duplicated baidu-qianfan row) p
 | `fishaudio` | working | Protocol `audio_speech`. Fish Audio. |
 | `free-ai` | working | Protocol `openai_chat`. Free.ai. |
 | `freeaiapikey` | working | Protocol `openai_chat`. FreeAIAPIKey. |
-| `freebuff` | working | Protocol `openai_chat`. Freebuff. |
+| `freebuff` | working | Protocol `executor`. Codebuff free-tier session + agent-run handshake, Buffy system prompt, model→agent mapping. Fixture-tested; no live-account verification yet. |
 | `freeinference` | working | Protocol `openai_chat`. FreeInference. |
 | `freemodel-dev` | working | Protocol `openai_chat`. FreeModel.dev. |
 | `freetheai` | working | Protocol `openai_chat`. FreeTheAi. |
@@ -390,8 +458,8 @@ This table is the OmniRoute audit (490 rows, one duplicated baidu-qianfan row) p
 | `gigachat` | working | Protocol `openai_chat`. GigaChat (Sber). |
 | `gisoo` | working | Protocol `openai_chat`. Gisoo. |
 | `github-copilot` | working | Protocol `openai_chat`. GitHub Copilot. |
-| `gitlab` | working | Protocol `openai_chat`. GitLab Duo PAT. |
-| `gitlab-duo` | working | Protocol `gitlab_duo`. GitLab Duo. |
+| `gitlab` | working | Protocol `executor`. GitLab Duo: OAuth direct-access gateway with public code_suggestions fallback; PATs go straight to the public endpoint. Self-hosted via credential baseUrl / GITLAB_INSTANCE_URL. Fixture-tested; no live-account verification yet. |
+| `gitlab-duo` | working | Protocol `executor`. Same GitLab Duo executor as `gitlab`. Fixture-tested; no live-account verification yet. |
 | `gitlawb` | working | Protocol `openai_chat`. Gitlawb Opengateway (MiMo). |
 | `gitlawb-gmi` | working | Protocol `openai_chat`. Gitlawb Opengateway (GMI Cloud). |
 | `gizmo` | working | Protocol `openai_chat`. Gizmo. |
@@ -404,7 +472,7 @@ This table is the OmniRoute audit (490 rows, one duplicated baidu-qianfan row) p
 | `google-pse-search` | working | Protocol `search`. Google Programmable Search. |
 | `gpt4all` | working | Protocol `openai_chat`. GPT4All. |
 | `greenpt` | working | Protocol `openai_chat`. GreenPT. |
-| `grok-cli` | working | Protocol `openai_chat`. Grok Build. |
+| `grok-cli` | working | Protocol `executor`. Grok Build Responses API at cli-chat-proxy.grok.com with CLI session headers; OAuth token or pasted ~/.grok/auth.json. Fixture-tested; no live-account verification yet. |
 | `grok-web` | working | Protocol `executor`. Grok Web (Subscription). |
 | `grokified` | working | Protocol `openai_chat`. Grokified. |
 | `groq` | working | Protocol `openai_chat`. Groq. |
@@ -444,7 +512,7 @@ This table is the OmniRoute audit (490 rows, one duplicated baidu-qianfan row) p
 | `jules` | working | Protocol `cloud_agent`. Google Jules. |
 | `keenable-search` | working | Protocol `search`. Keenable Search. |
 | `kenari` | working | Protocol `openai_chat`. Kenari. |
-| `kie` | working | Protocol `openai_chat`. KIE.AI. |
+| `kie` | working | Protocol `executor`. KIE.AI OpenAI-compatible chat endpoint pinned (OmniRoute also uses its default executor for kie chat; its jobs API is media-only). Fixture-tested; no live-account verification yet. |
 | `kilo-gateway` | working | Protocol `openai_chat`. Kilo Gateway. |
 | `kilocode` | working | Protocol `openai_chat`. Kilo Code. |
 | `kimi` | working | Protocol `openai_chat`. Kimi (Legacy Moonshot API). |
@@ -488,7 +556,7 @@ This table is the OmniRoute audit (490 rows, one duplicated baidu-qianfan row) p
 | `miapi` | working | Protocol `openai_chat`. MIAPI. |
 | `minimax` | working | Protocol `openai_chat`. Minimax Coding. |
 | `minimax-cn` | working | Protocol `openai_chat`. Minimax (China). |
-| `minimax-code` | working | Protocol `openai_chat`. MiniMax Code. |
+| `minimax-code` | working | Protocol `executor`. Local MiniMax Code profile (~/.minimax) read + refreshed, Anthropic-shape gateway call; pasted token overrides. The old `minimax-code://gateway` base is never called. Fixture-tested; no live-account verification yet. |
 | `mistral` | working | Protocol `openai_chat`. Mistral. |
 | `mixedbread` | working | Protocol `embedding`. Mixedbread AI. |
 | `mixlayer` | working | Protocol `openai_chat`. Mixlayer. |
@@ -515,7 +583,7 @@ This table is the OmniRoute audit (490 rows, one duplicated baidu-qianfan row) p
 | `neosantara` | working | Protocol `openai_chat`. Neosantara. |
 | `netwrck` | working | Protocol `openai_chat`. Netwrck. |
 | `nimble-search` | working | Protocol `search`. Nimble Search. |
-| `nlpcloud` | working | Protocol `openai_chat`. NLP Cloud. |
+| `nlpcloud` | working | Protocol `executor`. NLP Cloud chatbot endpoint with `Authorization: Token` auth (not Bearer). Fixture-tested; no live-account verification yet. |
 | `nomic` | working | Protocol `embedding`. Nomic. |
 | `notion-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
 | `notrack-web` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |
@@ -529,7 +597,7 @@ This table is the OmniRoute audit (490 rows, one duplicated baidu-qianfan row) p
 | `ollama-cloud` | working | Protocol `ollama_chat`. Ollama Cloud. |
 | `ollama` | working | Protocol `ollama_chat`. Ollama. |
 | `ollama-search` | working | Protocol `ollama_chat`. Ollama Search. |
-| `oneminai` | working | Protocol `openai_chat`. 1min.AI. |
+| `oneminai` | working | Protocol `executor`. 1min.AI chat-with-ai with API-KEY header. Fixture-tested; no live-account verification yet. |
 | `onomeo` | working | Protocol `openai_chat`. onomeo. |
 | `oobabooga` | working | Protocol `openai_chat`. oobabooga. |
 | `openadapter` | working | Protocol `openai_chat`. OpenAdapter. |
@@ -570,7 +638,7 @@ This table is the OmniRoute audit (490 rows, one duplicated baidu-qianfan row) p
 | `publicai` | working | Protocol `openai_chat`. PublicAI. |
 | `baidu-qianfan` | working | Protocol `openai_chat`. Baidu Qianfan. |
 | `qiniu` | working | Protocol `openai_chat`. Qiniu. |
-| `qoder` | working | Protocol `openai_chat`. Qoder. |
+| `qoder` | working | Protocol `executor`. PAT (pt-*) via local qodercli binary (WASM-signed Cosy auth; no caller tools/images); DashScope API key via OpenAI-compatible HTTP with {statusCodeValue} envelope unwrapping (billing→429, queue→503). Fixture-tested; no live-account verification yet. |
 | `qwen-cloud` | working | Protocol `openai_chat`. Qwen Cloud. |
 | `qwen-cloud-token-plan` | working | Protocol `openai_chat`. Qwen Cloud Token Plan. |
 | `qwenwork` | working | Protocol `openai_chat`. QwenWork. |
@@ -581,7 +649,7 @@ This table is the OmniRoute audit (490 rows, one duplicated baidu-qianfan row) p
 | `regolo` | working | Protocol `openai_chat`. Regolo AI. |
 | `reka` | working | Protocol `openai_chat`. Reka. |
 | `renderhour` | working | Protocol `native_media`. Image and video generation via POST /v1/images/generations and /v1/videos/generations; OAuth or rh_ key. Fixture-tested; no live-account verification yet. |
-| `replicate` | working | Protocol `openai_chat`. Replicate. |
+| `replicate` | working | Protocol `executor`. Replicate predictions API (Prefer: wait + polling, native SSE relay for streams). Fixture-tested; no live-account verification yet. |
 | `requesty` | working | Protocol `openai_chat`. Requesty. |
 | `rev-ai` | working | Protocol `audio_speech`. Rev AI. |
 | `rewind` | working | Protocol `openai_chat`. Rewind.ai. |
@@ -643,7 +711,7 @@ This table is the OmniRoute audit (490 rows, one duplicated baidu-qianfan row) p
 | `tokenreply` | working | Protocol `openai_chat`. TokenReply. |
 | `tokenrouter` | working | Protocol `openai_chat`. TokenRouter. |
 | `topaz` | working | Protocol `native_media`. Topaz. |
-| `trae` | working | Protocol `openai_chat`. Trae. |
+| `trae` | working | Protocol `executor`. Trae chat_sessions + SSE events with Cloud-IDE-JWT auth; no headless refresh, re-paste on expiry. Fixture-tested; no live-account verification yet. |
 | `triton` | working | Protocol `openai_chat`. NVIDIA Triton. |
 | `ttoken` | working | Protocol `openai_chat`. TTOken. |
 | `twinmind` | working | Protocol `executor`. Unofficial web-login session with guided cookie/token paste and Test connection. Fixture-tested against OmniRoute's request shapes; no live-account verification yet — use Test connection with a real account before relying on it. |

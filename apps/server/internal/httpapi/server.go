@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,8 +16,10 @@ import (
 	"time"
 
 	"airoute/server/internal/catalog"
+	"airoute/server/internal/guardrails"
 	"airoute/server/internal/provider/exec"
 	"airoute/server/internal/provider/openai"
+	"airoute/server/internal/remote"
 	"airoute/server/internal/resilience"
 	"airoute/server/internal/routeplan"
 	"airoute/server/internal/safety"
@@ -47,8 +50,26 @@ type Server struct {
 	safetyCA      *safety.CA
 	confirmMu     sync.Mutex
 	shellGrants   map[string]shellGrant
+	remoteMu      sync.Mutex
+	remoteTunnels *remote.Manager
 	// jevAsk overrides the TypeSafe System One call. Tests set it; production leaves it nil.
 	jevAsk func(ctx context.Context, state string, criteria map[string]string) (*jevChoiceAnswer, bool)
+	// responses holds created Responses API objects in memory (routes_a.go).
+	responsesMu   sync.Mutex
+	responses     map[string]storedResponse
+	responseOrder []string
+	// Admission controller and metrics state, held on the Server
+	// (formerly package-level sync.Maps keyed by Server pointer,
+	// which pinned every Server ever created).
+	admissionMu sync.Mutex
+	admission   *routeplan.Admission
+	metricsMu   sync.Mutex
+	reqMetrics  *metricsState
+	// Idempotency in-flight dedupe, per Server (a process-global map
+	// made two servers in one process block each other's keys).
+	idempotencyMu       sync.Mutex
+	idempotencyInFlight map[string]idempotencyClaim
+	idempotencySeq      uint64
 }
 
 // Store is the persistence surface the HTTP layer needs.
@@ -72,8 +93,14 @@ func New(db *store.Store, webDir, addr, dataDir string) *Server {
 }
 
 func (s *Server) Handler() http.Handler {
+	// Deterministic PWA manifest type; Go's builtin table and some OS
+	// mime tables lack .webmanifest.
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", s.health)
+	mux.HandleFunc("GET /metrics", s.metrics)
+	mux.HandleFunc("GET /livez", s.livez)
+	mux.HandleFunc("GET /readyz", s.readyz)
 	mux.HandleFunc("POST /api/shutdown", s.shutdown)
 	mux.HandleFunc("GET /api/overview", s.overview)
 	mux.HandleFunc("GET /api/dashboard", s.dashboard)
@@ -91,11 +118,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/providers/{slug}/oauth/poll", s.oauthPoll)
 	mux.HandleFunc("POST /api/providers/{slug}/oauth/start", s.oauthPKCE)
 	mux.HandleFunc("POST /api/providers/{slug}/oauth/exchange", s.oauthExchange)
+	mux.HandleFunc("GET /api/provider-nodes", s.listProviderNodes)
+	mux.HandleFunc("POST /api/provider-nodes", s.createProviderNode)
+	mux.HandleFunc("GET /api/provider-nodes/{id}", s.getProviderNode)
+	mux.HandleFunc("PUT /api/provider-nodes/{id}", s.updateProviderNode)
+	mux.HandleFunc("DELETE /api/provider-nodes/{id}", s.deleteProviderNode)
+	mux.HandleFunc("POST /api/provider-nodes/{id}/test", s.testProviderNode)
+	mux.HandleFunc("POST /api/provider-nodes/{id}/models/discover", s.discoverProviderNodeModels)
 	mux.HandleFunc("POST /api/providers/zed/discover", s.zedDiscoverHandler)
 	mux.HandleFunc("POST /api/providers/zed/import", s.zedImportHandler)
 	mux.HandleFunc("GET /oauth/callback", s.oauthCallback)
 	mux.HandleFunc("POST /v1/embeddings", s.gatewayEmbeddings)
 	mux.HandleFunc("POST /v1/audio/transcriptions", s.gatewayAudio)
+	mux.HandleFunc("POST /v1/audio/translations", s.gatewayAudioTranslations)
 	mux.HandleFunc("POST /v1/audio/speech", s.gatewaySpeech)
 	mux.HandleFunc("POST /v1/rerank", s.gatewayRerank)
 	mux.HandleFunc("POST /api/providers/{slug}/models/load", s.loadProviderModels)
@@ -104,6 +139,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/keys", s.listKeys)
 	mux.HandleFunc("POST /api/keys", s.createKey)
 	mux.HandleFunc("DELETE /api/keys/{id}", s.deleteKey)
+	mux.HandleFunc("PUT /api/keys/{id}", s.updateKey)
+	mux.HandleFunc("GET /api/key-templates", s.listKeyTemplates)
+	mux.HandleFunc("POST /api/key-templates", s.createKeyTemplate)
+	mux.HandleFunc("DELETE /api/key-templates/{id}", s.deleteKeyTemplate)
 	mux.HandleFunc("GET /api/models", s.listActiveModels)
 	mux.HandleFunc("GET /api/activity", s.activity)
 	mux.HandleFunc("GET /api/activity/{id}", s.activityItem)
@@ -139,28 +178,53 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/messages", s.gatewayMessages)
 	mux.HandleFunc("POST /v1/messages/count_tokens", s.countTokens)
 	mux.HandleFunc("POST /v1/responses", s.gatewayResponses)
+	mux.HandleFunc("GET /v1/responses/{id}", s.getResponse)
+	mux.HandleFunc("DELETE /v1/responses/{id}", s.deleteResponse)
+	mux.HandleFunc("POST /v1/responses/{id}/cancel", s.cancelResponse)
+	mux.HandleFunc("GET /v1/responses/{id}/input_items", s.responseInputItems)
+	mux.HandleFunc("POST /v1/completions", s.gatewayCompletions)
+	mux.HandleFunc("POST /v1/moderations", s.gatewayModerations)
+	mux.HandleFunc("POST /v1/search", s.gatewaySearch)
+	mux.HandleFunc("GET /v1/models/{id...}", s.gatewayModel)
+	mux.HandleFunc("/v1/providers/{p}", s.providerPassthrough)
+	mux.HandleFunc("/v1/providers/{p}/{path...}", s.providerPassthrough)
 	mux.HandleFunc("POST /v1/files", s.uploadFile)
 	mux.HandleFunc("GET /v1/files", s.listFiles)
 	mux.HandleFunc("GET /v1/files/{id}/content", s.getFile)
 	mux.HandleFunc("GET /v1/files/{id}", s.getFile)
 	mux.HandleFunc("DELETE /v1/files/{id}", s.deleteFile)
 	mux.HandleFunc("POST /v1/batches", s.createBatch)
+	mux.HandleFunc("GET /v1/batches", s.listBatches)
 	mux.HandleFunc("GET /v1/batches/{id}", s.getBatch)
+	mux.HandleFunc("POST /v1/batches/{id}/cancel", s.cancelBatch)
 	mux.HandleFunc("POST /mcp", s.mcp)
 	mux.HandleFunc("GET /.well-known/agent-card.json", s.agentCard)
 	mux.HandleFunc("POST /a2a", s.a2a)
 	mux.HandleFunc("POST /v1/systemone", s.gatewayDecision)
 	mux.HandleFunc("POST /v1/images/generations", s.gatewayImages)
+	mux.HandleFunc("POST /v1/images/edits", s.gatewayImageEdits)
+	mux.HandleFunc("POST /v1/images/upscale", s.gatewayImageUpscale)
+	mux.HandleFunc("POST /v1/ocr", s.gatewayOCR)
+	mux.HandleFunc("POST /v1/music/generations", s.gatewayMusicGenerations)
+	mux.HandleFunc("GET /v1/music/models", s.gatewayMusicModels)
 	mux.HandleFunc("POST /v1/videos/generations", s.gatewayVideos)
 	s.parityRoutes(mux)
 	s.safetyRoutes(mux)
+	s.routingRoutes(mux)
+	s.compressionPlanRoutes(mux)
+	s.cacheRoutes(mux)
+	s.guardrailRoutes(mux)
+	s.remoteRoutes(mux)
+	s.routesC(mux)
+	s.securityRoutes(mux)
+	s.backupRoutes(mux)
 	mux.HandleFunc("/", s.spa)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return s.observeRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.allowPanel(w, r) {
 			return
 		}
 		mux.ServeHTTP(w, r)
-	})
+	}))
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
@@ -326,8 +390,7 @@ func (s *Server) testProvider(w http.ResponseWriter, r *http.Request) {
 		apiKey = strings.TrimSpace(*body.APIKey)
 	}
 	apiKey = providerCredential(slug, apiKey)
-	def, known := catalog.BySlug(slug)
-	if apiKey == "" && (!known || !def.KeyOptional) {
+	if apiKey == "" && !s.providerKeyOptional(slug) {
 		writeAPIError(w, http.StatusBadRequest, credentialMissingMessage(slug))
 		return
 	}
@@ -338,7 +401,7 @@ func (s *Server) testProvider(w http.ResponseWriter, r *http.Request) {
 	if protocol == catalog.ProtocolExecutor {
 		upstream := "auto"
 		count := 0
-		if known {
+		if def, known := catalog.BySlug(slug); known {
 			count = len(def.Models)
 			if count > 0 && def.Models[0].UpstreamID != "" {
 				upstream = def.Models[0].UpstreamID
@@ -352,7 +415,7 @@ func (s *Server) testProvider(w http.ResponseWriter, r *http.Request) {
 			prompt = strings.TrimSpace(*body.Prompt)
 		}
 		chatBody, _ := json.Marshal(map[string]any{"messages": []map[string]string{{"role": "user", "content": prompt}}})
-		result, err := exec.Chat(s.withLocalCLI(r.Context()), slug, upstream, apiKey, chatBody)
+		result, err := exec.Chat(exec.WithProviderBaseURL(s.withLocalCLI(r.Context()), baseURL), slug, upstream, apiKey, chatBody)
 		if result.UpdatedSecret != "" && body.AccountID != nil && strings.TrimSpace(*body.AccountID) != "" {
 			updated := result.UpdatedSecret
 			_, _ = s.Store.UpdateAccount(slug, strings.TrimSpace(*body.AccountID), store.AccountInput{APIKey: &updated})
@@ -493,15 +556,12 @@ func (s *Server) listKeys(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Name             string   `json:"name"`
-		MonthlyBudgetUSD *float64 `json:"monthlyBudgetUsd"`
-	}
+	var body keyBody
 	if err := readJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	created, err := s.Store.CreateRouterKeyBudget(body.Name, body.MonthlyBudgetUSD)
+	created, err := s.Store.CreateRouterKeyWithPolicy(body.Name, body.KeyPolicy, body.TemplateID)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, err.Error())
 		return
@@ -532,7 +592,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) gatewayModels(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorize(w, r); !ok {
+	if _, ok := s.authorizeScope(w, r, "models"); !ok {
 		return
 	}
 	items, err := s.Store.ListActiveModels()
@@ -592,7 +652,7 @@ func modelVisible(id, owner, kind string, reasoning bool, context int, query, wa
 }
 
 func (s *Server) gatewayChat(w http.ResponseWriter, r *http.Request) {
-	keyID, ok := s.authorize(w, r)
+	keyID, ok := s.authorizeScope(w, r, "chat")
 	if !ok {
 		return
 	}
@@ -610,6 +670,10 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) (string, bool
 		return "", false
 	}
 	id, err := s.Store.AuthenticateRouterKey(token)
+	if errors.Is(err, store.ErrKeyExpired) {
+		writeOpenAIError(w, http.StatusUnauthorized, err.Error(), "authentication_error", "key_expired")
+		return "", false
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		writeOpenAIError(w, http.StatusUnauthorized, "Incorrect API key.", "authentication_error", "invalid_api_key")
 		return "", false
@@ -635,20 +699,54 @@ func (s *Server) proxyChat(w http.ResponseWriter, r *http.Request, source, keyID
 		s.failChat(w, source, keyID, meta.Model, http.StatusBadRequest, "invalid_request_error", "model_required", "The model field is required.", started)
 		return
 	}
+	rawBody := body
 
-	plan, err := s.Store.ResolvePlan(meta.Model)
+	// Idempotency first, on the raw client body: a replay must not
+	// consume an admission slot or budget, and a byte-identical retry
+	// must match even if decorate settings changed since the original.
+	releaseIdempotency, handled := s.beginIdempotency(w, r, source, keyID, meta.Model, rawBody, started)
+	if handled {
+		return
+	}
+	defer releaseIdempotency()
+
+	// Admission lane (X-WowRouter-Lane): queue-wait timeout is a 429,
+	// other admission failures a 503. Released when the request ends.
+	releaseAdmission, ok := s.acquireAdmissionOrFail(w, r, source, keyID, meta.Model, started)
+	if !ok {
+		return
+	}
+	defer releaseAdmission()
+
+	opts := rankOptionsFor(r, body)
+	plan, err := s.Store.ResolvePlanFor(meta.Model, opts)
 	if errors.Is(err, store.ErrNotFound) {
 		message := "The model `" + meta.Model + "` does not exist."
 		s.failChat(w, source, keyID, meta.Model, http.StatusNotFound, "invalid_request_error", "model_not_found", message, started)
 		return
 	}
-	if errors.Is(err, store.ErrFallbackEmpty) || errors.Is(err, store.ErrNoAutoCandidates) {
+	if errors.Is(err, store.ErrFallbackEmpty) || errors.Is(err, store.ErrNoAutoCandidates) || errors.Is(err, store.ErrStrictZeroCost) {
 		s.failChat(w, source, keyID, meta.Model, http.StatusBadRequest, "invalid_request_error", "model_not_found", err.Error(), started)
 		return
 	}
 	if err != nil {
 		s.failChat(w, source, keyID, meta.Model, http.StatusInternalServerError, "server_error", "internal_error", err.Error(), started)
 		return
+	}
+	// Key allow-lists, including the combo synthesizer/judge routes.
+	if status, code, message := s.filterPlanForKey(keyID, meta.Model, &plan); status != 0 {
+		typ := "permission_error"
+		if status >= 500 {
+			typ = "server_error"
+		}
+		s.failChat(w, source, keyID, meta.Model, status, typ, code, message, started)
+		return
+	}
+	if keyID != "" {
+		if err := s.Store.RejectIfKeyRateLimited(keyID); err != nil {
+			s.failChat(w, source, keyID, meta.Model, http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded", err.Error(), started)
+			return
+		}
 	}
 	if err := s.Store.RejectIfOverBudget(keyID); errors.Is(err, store.ErrBudget) {
 		s.failChat(w, source, keyID, meta.Model, http.StatusTooManyRequests, "insufficient_quota", "budget_exceeded", err.Error(), started)
@@ -664,18 +762,53 @@ func (s *Server) proxyChat(w http.ResponseWriter, r *http.Request, source, keyID
 		s.failChat(w, source, keyID, meta.Model, http.StatusInternalServerError, "server_error", "internal_error", err.Error(), started)
 		return
 	}
+	// MCP budget guard (see budgetGuardAction): block rejects, degrade
+	// prefers the cheapest route, alert only labels the response.
+	switch s.budgetGuardAction() {
+	case "block":
+		w.Header().Set("X-WowRouter-Budget-Guard", "blocked")
+		s.failChat(w, source, keyID, meta.Model, http.StatusTooManyRequests, "insufficient_quota", "budget_guard", "The session budget guard limit for today has been reached.", started)
+		return
+	case "degrade":
+		w.Header().Set("X-WowRouter-Budget-Guard", "degraded")
+		if !routeplan.IsMultiModel(plan.Strategy) {
+			sortRoutesCheapestFirst(plan.Routes)
+		}
+	case "alert":
+		w.Header().Set("X-WowRouter-Budget-Guard", "alert")
+	}
 	if status, message, stop := s.chaosGate(keyID); stop {
 		s.failChat(w, source, keyID, meta.Model, status, "server_error", "chaos", message, started)
 		return
 	}
+	// Tee-capture the final response for affinity/idempotency. The
+	// guardrail writer (when masking is on) buffers over the tee and
+	// finalizeChat flushes it into the tee, so the stored replay is
+	// the exact masked payload the client received. Streaming bodies
+	// are not captured (they cannot be replayed).
+	tee := newTeeCapture(w, !streamAsked(body))
+	w = tee
+	var guardrailCfg guardrails.Config
+	var guardrailOK bool
+	body, guardrailCfg, guardrailOK = s.applyGuardrails(w, r, source, keyID, plan.Asked, body, started)
+	if !guardrailOK {
+		return
+	}
+	var finishGuardrail func()
+	if wrapped, gw := guardrailResponseWriter(w, guardrailCfg); gw != nil {
+		w = wrapped
+		finishGuardrail = func() { gw.finish(tee, guardrailCfg) }
+	}
+	defer s.finalizeChat(r, keyID, rawBody, plan.SessionID, plan, tee, finishGuardrail)
 	r = r.WithContext(withDecision(r.Context(), routeDecision{Asked: plan.Asked, Strategy: plan.Strategy}))
-	body = s.decorateChat(r, body)
+	body = s.decorateChatFor(r, body, plan.Asked)
 	if routeplan.IsMultiModel(plan.Strategy) {
+		s.annotatePromptCache(w, plan, body)
 		s.proxyMultiModel(w, r, source, keyID, plan, body, started)
 		return
 	}
-	if hit := s.cacheLookup(r, plan.Asked, body); hit != nil {
-		w.Header().Set("X-WowRouter-Cache", "hit")
+	if hit, kind := s.cacheLookupForKey(r, keyID, plan.Asked, body); hit != nil {
+		w.Header().Set("X-WowRouter-Cache", kind)
 		_ = s.addRouteLog(r, store.LogInput{
 			Source: source, RouterKeyID: keyID, ModelID: plan.Asked,
 			StatusCode: http.StatusOK, LatencyMS: int(time.Since(started).Milliseconds()), RouteNote: "response cache",
@@ -688,6 +821,13 @@ func (s *Server) proxyChat(w http.ResponseWriter, r *http.Request, source, keyID
 	routes, err := s.expandRoutes(plan.Routes)
 	if err != nil {
 		s.failChat(w, source, keyID, meta.Model, http.StatusInternalServerError, "server_error", "internal_error", err.Error(), started)
+		return
+	}
+	// Exactly one prompt-cache annotation per dispatched request,
+	// before any retry route runs.
+	s.annotatePromptCache(w, plan, body)
+	if len(routes) == 0 {
+		s.failChat(w, source, keyID, meta.Model, http.StatusBadGateway, "server_error", "upstream_error", "Every account for this model is unavailable.", started)
 		return
 	}
 	if len(routes) > 1 {
@@ -817,7 +957,7 @@ func (s *Server) finishOpenAI(w http.ResponseWriter, r *http.Request, source, ke
 	if resp.StatusCode < 400 {
 		s.noteAccount(route)
 		stampDecision(w, r, route, prompt, completion)
-		s.rememberCache(r, askedModel(r, route), body, payload, resp.StatusCode, stream)
+		s.rememberCacheForKey(r, keyID, askedModel(r, route), body, payload, resp.StatusCode, stream)
 	}
 	_ = s.addRouteLog(r, store.LogInput{
 		Source: source, RouterKeyID: keyID, ModelID: route.Model.ID,
@@ -936,6 +1076,9 @@ func routeReady(route store.Route) bool {
 }
 
 func keyOptional(route store.Route) bool {
+	if route.KeyOptional {
+		return true
+	}
 	provider, ok := catalog.BySlug(route.Model.ProviderSlug)
 	return ok && provider.KeyOptional
 }

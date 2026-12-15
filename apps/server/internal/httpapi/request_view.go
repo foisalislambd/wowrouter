@@ -30,7 +30,7 @@ func providerRequest(method, endpoint string, header http.Header, body []byte) j
 	}
 	raw, err := json.Marshal(map[string]any{
 		"method":  method,
-		"url":     endpoint,
+		"url":     scrubURLForDisplay(endpoint),
 		"headers": headers,
 		"body":    parsed,
 	})
@@ -62,12 +62,19 @@ func writePlaygroundFailure(w http.ResponseWriter, status int, message string, r
 }
 
 func secretHeader(key string) bool {
-	switch strings.ToLower(key) {
+	lower := strings.ToLower(key)
+	switch lower {
 	case "authorization", "cookie", "x-api-key", "x-goog-api-key", "api-key", "xi-api-key", "x-key":
 		return true
-	default:
-		return false
 	}
+	// Custom headers can carry credentials under any name; treat
+	// credential-shaped names as secret in logs/activity.
+	for _, marker := range []string{"key", "token", "secret", "auth", "password", "cookie", "credential", "session"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func redactSecret(value string) string {

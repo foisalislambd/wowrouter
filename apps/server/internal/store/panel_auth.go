@@ -51,6 +51,15 @@ func (s *Store) ConfigurePanelAuth(enabled bool, password, current string) error
 		if safetyFeatureOn(cfg) {
 			return errString("turn off shell, plugins, MITM, relay, radar, and local CLI executors before removing the panel password")
 		}
+		if err := s.ensureSecurityTables(); err != nil {
+			return err
+		}
+		var securityRows int
+		_ = s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM panel_users) + (SELECT COUNT(*) FROM panel_passkeys)`).Scan(&securityRows)
+		totpOn, _ := s.TOTPEnabled(LegacyUserID)
+		if securityRows > 0 || totpOn {
+			return errString("turn off TOTP, remove passkeys, and delete panel users before removing the panel password")
+		}
 		if err := s.deleteSetting(panelPasswordKey); err != nil {
 			return err
 		}

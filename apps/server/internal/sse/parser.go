@@ -9,6 +9,12 @@ type Event struct {
 	ID   string
 }
 
+// maxParserBuffer bounds one event's buffered bytes. Relay forwards
+// bytes unchanged regardless; past the cap the parser drops its
+// observation state instead of growing without bound on an upstream
+// that never sends a blank line.
+const maxParserBuffer = 8 << 20
+
 // Parser splits an incremental byte stream into SSE events.
 // Lines may end in LF, CRLF, or CR. A trailing event without a blank line is
 // returned from Flush.
@@ -26,7 +32,15 @@ func (p *Parser) Push(chunk []byte) []Event {
 		return nil
 	}
 	p.buf = append(p.buf, chunk...)
-	return p.drain(false)
+	events := p.drain(false)
+	if len(p.buf) > maxParserBuffer {
+		p.buf = p.buf[:0]
+		p.data = nil
+		p.hasData = false
+		p.name = ""
+		p.id = ""
+	}
+	return events
 }
 
 // Flush finishes a stream that ended without a final blank line.
@@ -108,6 +122,15 @@ func (p *Parser) consume(line []byte) {
 	case "event":
 		p.name = string(value)
 	case "data":
+		total := len(value)
+		for _, part := range p.data {
+			total += len(part)
+		}
+		if total > maxParserBuffer {
+			p.data = nil
+			p.hasData = false
+			return
+		}
 		p.data = append(p.data, append([]byte(nil), value...))
 		p.hasData = true
 	case "id":

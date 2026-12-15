@@ -7,7 +7,7 @@
   --color-background: hsl(var(--background));
   --color-foreground: hsl(var(--foreground));
   --font-sans: "Geist", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, monospace;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-panel-sans: "Outfit", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
 
   --color-brand-50: #ecf3ff;
@@ -19,6 +19,7 @@
   --color-brand-600: #3641f5;
   --color-brand-700: #2a31d8;
   --color-brand-800: #252dae;
+  --color-brand-900: #1e2485;
   --color-brand-950: #161950;
   --color-gray-50: #f9fafb;
   --color-gray-100: #f2f4f7;
@@ -30,28 +31,73 @@
   --color-gray-700: #344054;
   --color-gray-800: #1d2939;
   --color-gray-900: #101828;
+  --color-gray-950: #0c111d;
   --color-success-50: #ecfdf3;
+  --color-success-100: #d1fadf;
+  --color-success-200: #a6f4c5;
+  --color-success-300: #6ce9a6;
   --color-success-500: #12b76a;
   --color-success-600: #039855;
+  --color-success-700: #027a48;
+  --color-warning-50: #fffaeb;
+  --color-warning-100: #fef0c7;
+  --color-warning-200: #fedf89;
+  --color-warning-300: #fec84b;
+  --color-warning-500: #f79009;
+  --color-warning-600: #dc6803;
+  --color-warning-700: #b54708;
   --color-error-50: #fef3f2;
+  --color-error-100: #fee4e2;
+  --color-error-200: #fecdca;
+  --color-error-300: #fda29b;
   --color-error-500: #f04438;
+  --color-error-600: #d92d20;
+  --color-error-700: #b42318;
+
+  --shadow-card: 0 1px 2px 0 rgb(16 24 40 / 0.05);
+  --shadow-popover:
+    0 12px 16px -4px rgb(16 24 40 / 0.08), 0 4px 6px -2px rgb(16 24 40 / 0.03);
 }
 
 @layer base {
   :root {
     --background: 210 40% 98%;
-    --foreground: 0 0% 0%;
+    --foreground: 222 47% 11%;
+    color-scheme: light;
   }
 
   .dark {
-    --background: 222.2 84% 4.9%;
+    --background: 222 45% 8%;
     --foreground: 0 0% 100%;
     --color-gray-400: #c5ced9;
     --color-gray-500: #a8b3c2;
     --color-gray-600: #93a0b3;
+    color-scheme: dark;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
   }
 
   body {
-    @apply bg-background text-foreground antialiased;
+    @apply bg-background font-sans text-foreground antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  /* Visible keyboard focus everywhere; shared classes and utilities that
+     draw their own ring (components/utilities layers) override this. */
+  :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid rgb(70 95 255 / 0.55);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: rgb(70 95 255 / 0.22);
   }
 }

@@ -1,30 +1,57 @@
-import { panelConfig } from "@/config/panel.config";
-import { useSidebar } from "@/context/sidebar-context";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
-import { Menu, X } from "lucide-react";
-import { Link } from "react-router-dom";
+import { isNavActive, panelConfig, panelNavItems } from "@/config/panel.config";
+import { useSidebar } from "@/context/sidebar-context";
+import { useI18n } from "@/lib/i18n";
+import { ChevronRight, Menu } from "lucide-react";
+import { Link, useLocation } from "react-router-dom";
 
 export function PanelHeader() {
-  const { isMobileOpen, isDesktop, toggleMobileSidebar } = useSidebar();
+  const { t } = useI18n();
+  const { pathname } = useLocation();
+  const { isMobileOpen, toggleMobileSidebar } = useSidebar();
+
+  // Longest matching href wins, so /providers/custom reads as Custom
+  // providers, not Providers. Aliases resolve inside isNavActive.
+  const current = [...panelNavItems]
+    .sort((a, b) => b.href.length - a.href.length)
+    .find((item) => isNavActive(pathname, item.href));
 
   return (
-    <header className="panel-topbar sticky top-0 z-30 w-full bg-white dark:bg-gray-900">
-      <div className="flex h-full items-center gap-3 px-4 sm:px-6">
+    <header className="panel-topbar sticky top-0 z-30 w-full">
+      <div className="flex h-full w-full items-center gap-3 px-3 sm:px-5">
         <button
           type="button"
           onClick={toggleMobileSidebar}
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-gray-800 dark:text-gray-400 dark:hover:bg-white/5 ${isDesktop ? "lg:hidden" : ""}`}
-          aria-label={isMobileOpen ? "Close menu" : "Open menu"}
+          className="icon-btn lg:hidden"
+          aria-label={isMobileOpen ? t("common.closeMenu") : t("common.openMenu")}
+          aria-expanded={isMobileOpen}
+          aria-controls="panel-sidebar"
         >
-          {!isDesktop && isMobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          <Menu className="h-5 w-5" />
         </button>
-        <Link to="/" className="flex items-center gap-2 lg:hidden">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-500 text-sm font-bold text-white">
+
+        <Link
+          to="/"
+          className="flex min-w-0 items-center gap-2 rounded-lg md:hidden"
+          aria-label={panelConfig.brand.name}
+        >
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-brand-400 to-brand-600 text-sm font-bold text-white shadow-sm shadow-brand-500/30">
             {panelConfig.brand.letter}
           </span>
-          <span className="text-base font-semibold text-gray-900 dark:text-white">{panelConfig.brand.name}</span>
+          <span className="truncate text-base font-semibold tracking-tight text-gray-900 dark:text-white">
+            {panelConfig.brand.name}
+          </span>
         </Link>
-        <div className="ml-auto">
+
+        {current && (
+          <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-1.5 text-sm md:flex">
+            <span className="shrink-0 text-gray-500 dark:text-gray-400">{t(current.sectionKey)}</span>
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-gray-400 dark:text-gray-500" aria-hidden />
+            <span className="truncate font-medium text-gray-900 dark:text-white">{t(current.nameKey)}</span>
+          </nav>
+        )}
+
+        <div className="ml-auto shrink-0">
           <ThemeToggle />
         </div>
       </div>

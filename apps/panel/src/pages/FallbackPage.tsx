@@ -2,16 +2,16 @@ import { PanelPageHeader } from "@/components/layout/panel-page-header";
 import { DangerButton, EmptyState, useToast } from "@/components/ui/feedback";
 import { PageTabs, routeTabs } from "@/components/ui/page-tabs";
 import { ModelPicker } from "@/components/model-picker";
-import { deleteFallback, listActiveModels, listFallbacks, saveFallback, type FallbackChain, type Model, type StrategyConfig } from "@/lib/api";
+import { deleteFallback, listActiveModels, listFallbacks, saveFallback, type FallbackChain, type Model, type RoutingRule, type StrategyConfig } from "@/lib/api";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
 const multiModel = new Set(["fusion", "pipeline", "jev", "judge"]);
 
 const strategies = [
-  { id: "fusion", label: "Fusion — merge answers", detail: "Send the request to every model in parallel, then a synthesizer model merges the answers into one reply. Costs one call per model plus the synthesizer." },
-  { id: "pipeline", label: "Pipeline — chain steps", detail: "Run the models in order. Each step receives the previous step's output, shaped by its prompt template. A step can be another combo (fallback/name). Transient 429/502/503/504 errors on intermediate steps retry when max retries is set." },
-  { id: "jev", label: "Jev — System One chooser", detail: "Ask TypeSafe System One which preference-list models may run. Probability and confidence floors apply, at most four targets are admitted, and attempts follow your list with the winner first. If Jev is unconfigured or unsure, the full preference order is tried. This does not call every model in parallel." },
-  { id: "judge", label: "Judge — score every answer", detail: "Run every model in parallel, a judge model scores the answers, and the best one is returned. Scores are logged in Activity." },
+  { id: "fusion", label: "Fusion — merge answers", detail: "All models answer in parallel; a synthesizer merges them. One call per model, plus the synthesizer." },
+  { id: "pipeline", label: "Pipeline — chain steps", detail: "Steps run in order, each fed the previous output via its prompt template. A step can be another combo." },
+  { id: "jev", label: "Jev — System One chooser", detail: "TypeSafe System One picks which listed models may run (max four, winner first). Unsure or unconfigured: full list order." },
+  { id: "judge", label: "Judge — score every answer", detail: "All models answer in parallel; a judge scores them and the best wins. Scores log to Activity." },
   { id: "priority", label: "Priority", detail: "Try the list from the top. The next model runs only if the earlier one fails." },
   { id: "round-robin", label: "Round robin", detail: "Start at the next model on each call, then continue down the list if that one fails." },
   { id: "weighted", label: "Weighted", detail: "Start on a model more often when its weight is higher, then fall through the rest." },
@@ -33,13 +33,23 @@ const strategies = [
   { id: "cache-optimized", label: "Cache", detail: "Prefer models that have been answering quickly, which keeps a stable prefix warm." },
   { id: "lkgp", label: "Last known good", detail: "Prefer models with fewer recent errors." },
   { id: "latency", label: "Latency", detail: "Prefer the lowest recent latency. Models with no samples wait." },
+  { id: "rules", label: "Rules", detail: "First matching rule wins; no match uses balanced ranking. Set the rules JSON below." },
+  { id: "eco", label: "Eco", detail: "Lower price and carbon proxy; reasoning is penalized for simple requests." },
+  { id: "sla-aware", label: "SLA aware", detail: "In-budget, low-error models first. Set the budget below." },
+  { id: "nadir", label: "Nadir", detail: "Balanced ranking over cost, speed, errors, and context." },
+  { id: "decision", label: "Decision", detail: "Weighted decision matrix over cost, latency, reliability, context, and reasoning capability." },
 ];
 
 const autos = [
-  ["auto", "Balance price, recent speed, errors, and context."],
-  ["auto/coding", "Prefer reasoning models and a long context."],
-  ["auto/fast", "Prefer models that have been answering quickly."],
-  ["auto/cheap", "Prefer the lowest catalog price."],
+  ["auto", "Balanced price, speed, errors, context."],
+  ["auto/coding", "Reasoning models, long context."],
+  ["auto/fast", "Fastest recent answers."],
+  ["auto/cheap", "Lowest catalog price."],
+  ["auto/rules", "Routing rules from Settings & pools; first match wins."],
+  ["auto/eco", "Lower price and carbon proxy."],
+  ["auto/sla-aware", "Inside the latency budget (default 2000 ms), few errors."],
+  ["auto/nadir", "Balanced cost, latency, errors, context."],
+  ["auto/decision", "Weighted cost, latency, reliability, context, reasoning."],
 ];
 
 export default function FallbackPage() {
@@ -53,6 +63,9 @@ export default function FallbackPage() {
   const [judge, setJudge] = useState("");
   const [templates, setTemplates] = useState<Record<string, string>>({});
   const [timeoutSec, setTimeoutSec] = useState(120);
+  const [rulesText, setRulesText] = useState("");
+  const [slaBudgetMs, setSlaBudgetMs] = useState(0);
+  const [accountPool, setAccountPool] = useState("");
   const [maxParallel, setMaxParallel] = useState(4);
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
@@ -85,21 +98,32 @@ export default function FallbackPage() {
     setBusy(true);
     setError("");
     try {
-      const config: StrategyConfig | undefined = multiModel.has(strategy)
-        ? {
-            ...(strategy === "fusion" ? { synthesizerModel: synthesizer } : {}),
-            ...(strategy === "judge" ? { judgeModel: judge } : {}),
-            ...(strategy === "pipeline" ? { stepTemplates: picked.map((id) => templates[id] ?? "") } : {}),
-            timeoutMs: Math.max(1, timeoutSec) * 1000,
-            maxParallel: Math.max(1, maxParallel),
-          }
-        : undefined;
+      let rules: RoutingRule[] | undefined;
+      if (strategy === "rules" && rulesText.trim()) {
+        const parsed: unknown = JSON.parse(rulesText);
+        if (!Array.isArray(parsed)) throw new Error('Rules must be a JSON array, for example [{"when":{"queryContains":"code"},"prefer":"reasoning"}].');
+        rules = parsed as RoutingRule[];
+      }
+      const config: StrategyConfig = {
+        ...(multiModel.has(strategy)
+          ? {
+              ...(strategy === "fusion" ? { synthesizerModel: synthesizer } : {}),
+              ...(strategy === "judge" ? { judgeModel: judge } : {}),
+              ...(strategy === "pipeline" ? { stepTemplates: picked.map((id) => templates[id] ?? "") } : {}),
+              timeoutMs: Math.max(1, timeoutSec) * 1000,
+              maxParallel: Math.max(1, maxParallel),
+            }
+          : {}),
+        ...(rules ? { rules } : {}),
+        ...(strategy === "sla-aware" && slaBudgetMs > 0 ? { slaBudgetMs } : {}),
+        ...(accountPool.trim() ? { accountPool: accountPool.trim() } : {}),
+      };
       const saved = await saveFallback(
         name.trim(),
         picked,
         strategy,
         picked.map((id) => weights[id] || 1),
-        config,
+        Object.keys(config).length ? config : undefined,
       );
       setChains((current) => [saved, ...current.filter((item) => item.id !== saved.id)]);
       setName("");
@@ -107,6 +131,9 @@ export default function FallbackPage() {
       setWeights({});
       setSynthesizer("");
       setJudge("");
+      setRulesText("");
+      setSlaBudgetMs(0);
+      setAccountPool("");
       setTemplates({});
       setQuery("");
       toast("Combo saved");
@@ -130,92 +157,117 @@ export default function FallbackPage() {
   }
 
   return (
-    <div>
+    <div className="page-stack">
       <PanelPageHeader title="Routing" />
       <PageTabs tabs={routeTabs} />
-      {error && <p className="mb-4 text-sm text-error-500">{error}</p>}
-      <section className="panel-card panel-card-body mb-4">
-        <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Auto</h2>
-        <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
-          No setup. Set the model to one of these ids. WowRouter ranks chat models that are turned on, with a saved key, and tries up to four.
+      {error && <p className="text-sm text-error-500" role="alert">{error}</p>}
+
+      <section className="panel-card panel-card-body">
+        <h2 className="section-title">Auto</h2>
+        <p className="hint mt-1" title="WowRouter ranks chat models that are turned on, with a saved key, and tries up to four.">
+          No setup — use one of these as the model id.
         </p>
-        <ul className="mt-3 space-y-2">
+        <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {autos.map(([id, detail]) => (
-            <li key={id} className="text-sm">
-              <span className="font-mono text-xs text-brand-500">{id}</span>
-              <span className="mt-0.5 block text-gray-600 dark:text-gray-300">{detail}</span>
+            <li key={id} className="min-w-0 rounded-lg border border-gray-100 px-3 py-2.5 dark:border-gray-800">
+              <span className="font-mono text-xs break-all text-brand-500">{id}</span>
+              <span className="hint mt-1 block">{detail}</span>
             </li>
           ))}
         </ul>
       </section>
-      <form onSubmit={onSave} className="panel-card panel-card-body mb-4 space-y-3">
-        <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Combo</h2>
-        <p className="text-sm text-gray-600 dark:text-gray-300">A named list you call as <span className="font-mono text-xs">fallback/name</span>. Fallback strategies try models in order until one answers. Fusion, pipeline, and jev run several models per request — every sub-call is logged in Activity under the parent request, and quota, lockout, and budget rules still apply.</p>
-        <input
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          placeholder="Name, for example Daily"
-          className="h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
-        />
-        <label className="block text-sm text-gray-700 dark:text-gray-200">
-          Order
-          <select
-            value={strategy}
-            onChange={(event) => setStrategy(event.target.value)}
-            className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-gray-900 dark:text-white"
-          >
-            {strategies.map((item) => (
-              <option key={item.id} value={item.id}>{item.label}</option>
-            ))}
-          </select>
-        </label>
-        <p className="text-xs text-gray-500">{selected.detail}</p>
+
+      <form onSubmit={onSave} className="panel-card panel-card-body space-y-4">
+        <div>
+          <h2 className="section-title">Combo</h2>
+          <p className="hint mt-1" title="Fallback strategies try models in order until one answers. Fusion, pipeline, jev, and judge run several models per request; every sub-call is logged in Activity under the parent request, and quota, lockout, and budget rules still apply.">
+            A named model list, called as <span className="font-mono">fallback/name</span>.
+          </p>
+        </div>
+        <div className="form-grid grid gap-3 sm:grid-cols-2">
+          <label className="label block">
+            Name
+            <input
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="For example Daily"
+              className="input mt-1.5 block w-full"
+            />
+          </label>
+          <label className="label block">
+            Strategy
+            <select
+              value={strategy}
+              onChange={(event) => setStrategy(event.target.value)}
+              className="select mt-1.5 block w-full"
+            >
+              <optgroup label="Multi-model">
+                {strategies.filter((item) => multiModel.has(item.id)).map((item) => (
+                  <option key={item.id} value={item.id}>{item.label}</option>
+                ))}
+              </optgroup>
+              <optgroup label="Fallback order">
+                {strategies.filter((item) => !multiModel.has(item.id)).map((item) => (
+                  <option key={item.id} value={item.id}>{item.label}</option>
+                ))}
+              </optgroup>
+            </select>
+          </label>
+        </div>
+        <p className="flex flex-wrap items-center gap-2 rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-600 dark:bg-white/5 dark:text-gray-300">
+          <span className="badge">{multiModel.has(strategy) ? "multi-model" : "fallback"}</span>
+          <span className="min-w-0 flex-1">{selected.detail}</span>
+        </p>
         {picked.length > 0 && (
-          <ol className="space-y-2">
-            {picked.map((id, index) => (
-              <li key={id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700">
-                <span className="font-mono text-xs">{index + 1}. {id}</span>
-                <span className="flex items-center gap-2">
-                  {strategy === "weighted" && (
-                    <input
-                      type="number"
-                      min={1}
-                      max={100}
-                      value={weights[id] ?? 1}
-                      onChange={(event) => setWeights((current) => ({ ...current, [id]: Number(event.target.value) }))}
-                      className="h-8 w-16 rounded border border-gray-200 bg-white px-2 text-xs dark:border-gray-700 dark:bg-white/5"
-                      aria-label={`Weight for ${id}`}
+          <div>
+            <p className="label">Models ({picked.length})</p>
+            <ol className="mt-1.5 space-y-2">
+              {picked.map((id, index) => (
+                <li key={id} className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700">
+                  <span className="badge shrink-0 tabular-nums">{index + 1}</span>
+                  <span className="min-w-0 flex-1 font-mono text-xs break-all">{id}</span>
+                  <span className="flex shrink-0 items-center gap-1">
+                    {strategy === "weighted" && (
+                      <span className="w-16 shrink-0"><input
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={weights[id] ?? 1}
+                        onChange={(event) => setWeights((current) => ({ ...current, [id]: Number(event.target.value) }))}
+                        className="input w-full"
+                        aria-label={`Weight for ${id}`}
+                      /></span>
+                    )}
+                    <button type="button" className="btn-ghost disabled:opacity-40" onClick={() => move(index, -1)} disabled={index === 0}>Up</button>
+                    <button type="button" className="btn-ghost disabled:opacity-40" onClick={() => move(index, 1)} disabled={index === picked.length - 1}>Down</button>
+                    <button type="button" className="btn-ghost text-error-500" onClick={() => setPicked((current) => current.filter((item) => item !== id))}>Remove</button>
+                  </span>
+                  {strategy === "pipeline" && (
+                    <textarea
+                      value={templates[id] ?? ""}
+                      onChange={(event) => setTemplates((current) => ({ ...current, [id]: event.target.value }))}
+                      rows={2}
+                      placeholder={index === 0 ? "Step prompt (optional). {{prompt}} is the original request." : "Step prompt (optional). {{previous}} is the last step's output, {{prompt}} the original request."}
+                      aria-label={`Prompt template for step ${index + 1}`}
+                      className="textarea w-full"
                     />
                   )}
-                  <button type="button" className="text-xs text-gray-500" onClick={() => move(index, -1)} disabled={index === 0}>Up</button>
-                  <button type="button" className="text-xs text-gray-500" onClick={() => move(index, 1)} disabled={index === picked.length - 1}>Down</button>
-                  <button type="button" className="text-xs text-error-500" onClick={() => setPicked((current) => current.filter((item) => item !== id))}>Remove</button>
-                </span>
-                {strategy === "pipeline" && (
-                  <textarea
-                    value={templates[id] ?? ""}
-                    onChange={(event) => setTemplates((current) => ({ ...current, [id]: event.target.value }))}
-                    rows={2}
-                    placeholder={index === 0 ? "Step prompt (optional). {{prompt}} is the original request." : "Step prompt (optional). {{previous}} is the last step's output, {{prompt}} the original request."}
-                    aria-label={`Prompt template for step ${index + 1}`}
-                    className="mt-2 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
-                  />
-                )}
-              </li>
-            ))}
-          </ol>
+                </li>
+              ))}
+            </ol>
+          </div>
         )}
         {strategy === "fusion" && (
-          <ModelPicker label="Synthesizer model" hint="Reads every answer and writes the final reply. Streaming clients see this step stream." models={models} value={synthesizer} onChange={setSynthesizer} />
+          <ModelPicker label="Synthesizer model" hint="Merges every answer into the final reply." models={models} value={synthesizer} onChange={setSynthesizer} />
         )}
         {strategy === "judge" && (
-          <ModelPicker label="Judge model" hint="Scores each candidate answer; the best one is returned and the scores are logged in Activity." models={models} value={judge} onChange={setJudge} />
+          <ModelPicker label="Judge model" hint="Scores each answer; the best is returned." models={models} value={judge} onChange={setJudge} />
         )}
         {strategy === "pipeline" && chains.length > 0 && (
-          <label className="block text-sm text-gray-700 dark:text-gray-200">
+          <label className="label block">
             Add a combo step
             <select
-              className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm dark:border-gray-700 dark:bg-white/5 dark:text-white"
+              className="select mt-1.5 block w-full"
               value=""
               onChange={(event) => {
                 if (event.target.value) setPicked((current) => [...current, event.target.value]);
@@ -229,71 +281,113 @@ export default function FallbackPage() {
           </label>
         )}
         {multiModel.has(strategy) && (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-sm text-gray-700 dark:text-gray-200">
+          <div className="form-grid grid gap-3 sm:grid-cols-2">
+            <label className="label block">
               Timeout per sub-call (seconds)
-              <input type="number" min={5} max={1800} value={timeoutSec} onChange={(event) => setTimeoutSec(Number(event.target.value))} className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white" />
+              <input type="number" min={5} max={1800} value={timeoutSec} onChange={(event) => setTimeoutSec(Number(event.target.value))} className="input mt-1.5 block w-full" />
             </label>
-            <label className="block text-sm text-gray-700 dark:text-gray-200">
+            <label className="label block">
               Max parallel models
-              <input type="number" min={1} max={16} value={maxParallel} onChange={(event) => setMaxParallel(Number(event.target.value))} disabled={strategy === "pipeline"} className="mt-1 h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 disabled:opacity-50 dark:border-gray-700 dark:bg-white/5 dark:text-white" />
-              {strategy === "pipeline" && <span className="mt-1 block text-xs text-gray-500">Pipeline steps run one after another.</span>}
+              <input type="number" min={1} max={16} value={maxParallel} onChange={(event) => setMaxParallel(Number(event.target.value))} disabled={strategy === "pipeline"} className="input mt-1.5 block w-full disabled:opacity-50" />
+              {strategy === "pipeline" && <span className="hint mt-1 block">Pipeline steps run one after another.</span>}
             </label>
           </div>
         )}
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search active chat models"
-          className="h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
-        />
-        {matches.length > 0 && (
-          <div className="max-h-48 overflow-auto rounded-lg border border-gray-200 dark:border-gray-700">
-            {matches.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setPicked((current) => [...current, item.id])}
-                className="block w-full px-3 py-2 text-left text-sm hover:bg-gray-50 dark:hover:bg-white/5"
-              >
-                <span className="block text-gray-900 dark:text-white">{item.displayName}</span>
-                <span className="font-mono text-xs text-gray-500">{item.id}</span>
-              </button>
-            ))}
-          </div>
+        {strategy === "rules" && (
+          <label className="label block">
+            Rules (JSON array, first match wins)
+            <textarea
+              value={rulesText}
+              onChange={(event) => setRulesText(event.target.value)}
+              rows={4}
+              placeholder={'[{"when":{"queryContains":"code"},"prefer":"reasoning"},{"when":{},"prefer":"cheapest"}]'}
+              className="textarea mt-1.5 block w-full font-mono text-xs"
+            />
+            <span className="hint mt-1 block">when: minContext, reasoning, queryContains, maxInputPrice · prefer: cheapest, fastest, largest-context, reasoning. Empty when = catch-all.</span>
+          </label>
         )}
-        <button
-          type="submit"
-          disabled={busy || picked.length < 2 || !name.trim() || (strategy === "fusion" && !synthesizer) || (strategy === "judge" && !judge)}
-          className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60"
-        >
-          Save combo
-        </button>
-        {strategy === "fusion" && !synthesizer && <p className="text-xs text-gray-500">Pick a synthesizer model to save a fusion combo.</p>}
-        {strategy === "judge" && !judge && <p className="text-xs text-gray-500">Pick a judge model to save a judge combo.</p>}
+        {strategy === "sla-aware" && (
+          <label className="label block">
+            Latency budget (ms, 0 = default 2000)
+            <input type="number" min={0} max={600000} value={slaBudgetMs} onChange={(event) => setSlaBudgetMs(Number(event.target.value))} className="input mt-1.5 block w-full" />
+          </label>
+        )}
+        <label className="label block">
+          Account pool (optional)
+          <input value={accountPool} onChange={(event) => setAccountPool(event.target.value)} placeholder="Pool name from Routing → Settings & pools" className="input mt-1.5 block w-full" />
+        </label>
+        <div>
+          <label className="label block">
+            Add models
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search active chat models"
+              className="input mt-1.5 block w-full"
+            />
+          </label>
+          {matches.length > 0 && (
+            <div className="panel-scrollbar mt-2 max-h-56 divide-y divide-gray-100 overflow-auto rounded-lg border border-gray-200 dark:divide-gray-800 dark:border-gray-700">
+              {matches.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setPicked((current) => [...current, item.id])}
+                  className="flex min-h-10 w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-gray-50 dark:hover:bg-white/5"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-gray-900 dark:text-white">{item.displayName}</span>
+                    <span className="block font-mono text-xs break-all text-gray-500">{item.id}</span>
+                  </span>
+                  <span className="badge shrink-0">Add</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <p className="hint mt-1.5">{picked.length < 2 ? "Pick at least two models." : `${picked.length} models picked.`}</p>
+        </div>
+        <div className="toolbar flex flex-wrap items-center gap-2">
+          <button
+            type="submit"
+            disabled={busy || picked.length < 2 || !name.trim() || (strategy === "fusion" && !synthesizer) || (strategy === "judge" && !judge)}
+            className="btn-primary disabled:opacity-60"
+          >
+            Save combo
+          </button>
+          {strategy === "fusion" && !synthesizer && <p className="hint">Pick a synthesizer model first.</p>}
+          {strategy === "judge" && !judge && <p className="hint">Pick a judge model first.</p>}
+        </div>
       </form>
-      <div className="panel-card overflow-hidden">
-        {chains.length === 0 ? (
-          <EmptyState title="No combos yet" body="Auto still works without one. Add two or more active chat models to build a fallback list." />
-        ) : (
-          <ul>
+
+      {chains.length === 0 ? (
+        <EmptyState title="No combos yet" body="Auto still works without one." />
+      ) : (
+        <section className="panel-card overflow-hidden">
+          <div className="flex items-center gap-2 border-b border-gray-100 px-4 py-3 dark:border-gray-800">
+            <h2 className="section-title">Saved combos</h2>
+            <span className="badge tabular-nums">{chains.length}</span>
+          </div>
+          <ul className="divide-y divide-gray-100 dark:divide-gray-800">
             {chains.map((chain) => (
-              <li key={chain.id} className="flex flex-wrap items-start justify-between gap-3 border-b border-gray-100 px-4 py-3 last:border-0 dark:border-gray-800">
-                <div>
-                  <p className="text-sm font-medium text-gray-900 dark:text-white">{chain.name}</p>
-                  <p className="mt-1 font-mono text-xs text-brand-500">{chain.modelId}</p>
-                  <p className="mt-1 text-xs text-gray-500">{labelFor(chain.strategy)} · {chain.models.join(chain.strategy === "pipeline" ? " → " : " + ")}{configSummary(chain)}</p>
+              <li key={chain.id} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-white/5">
+                <div className="min-w-0 flex-1">
+                  <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-gray-900 dark:text-white">
+                    <span className="break-words">{chain.name}</span>
+                    <span className="badge">{labelFor(chain.strategy)}</span>
+                  </p>
+                  <p className="mt-1 font-mono text-xs break-all text-brand-500">{chain.modelId}</p>
+                  <p className="mt-1 text-xs break-words text-gray-500">{chain.models.join(chain.strategy === "pipeline" ? " → " : " + ")}{configSummary(chain)}</p>
                 </div>
-                <div className="flex gap-3">
-                  <button type="button" className="text-sm text-brand-600" onClick={() => loadChain(chain)}>Edit</button>
-                  <button type="button" className="text-sm text-brand-600" onClick={() => onDuplicate(chain).catch((err: Error) => setError(err.message))}>Duplicate</button>
+                <div className="flex shrink-0 flex-wrap items-center gap-1">
+                  <button type="button" className="btn-ghost" onClick={() => loadChain(chain)}>Edit</button>
+                  <button type="button" className="btn-ghost" onClick={() => onDuplicate(chain).catch((err: Error) => setError(err.message))}>Duplicate</button>
                   <DangerButton label="Delete" title={`Delete ${chain.name}?`} body="Clients using this combo id fall back to a missing model." onConfirm={() => onDelete(chain.id)} />
                 </div>
               </li>
             ))}
           </ul>
-        )}
-      </div>
+        </section>
+      )}
     </div>
   );
 
@@ -304,6 +398,9 @@ export default function FallbackPage() {
     setWeights(Object.fromEntries(chain.models.map((id, index) => [id, chain.weights?.[index] ?? 1])));
     setSynthesizer(chain.config?.synthesizerModel ?? "");
     setJudge(chain.config?.judgeModel ?? "");
+    setRulesText(chain.config?.rules?.length ? JSON.stringify(chain.config.rules, null, 2) : "");
+    setSlaBudgetMs(chain.config?.slaBudgetMs ?? 0);
+    setAccountPool(chain.config?.accountPool ?? "");
     setTemplates(Object.fromEntries(chain.models.map((id, index) => [id, chain.config?.stepTemplates?.[index] ?? ""])));
     if (chain.config?.timeoutMs) setTimeoutSec(Math.round(chain.config.timeoutMs / 1000));
     if (chain.config?.maxParallel) setMaxParallel(chain.config.maxParallel);
@@ -323,7 +420,7 @@ export default function FallbackPage() {
 }
 
 function labelFor(strategy: string) {
-  return strategies.find((item) => item.id === strategy)?.label ?? "Priority";
+  return strategies.find((item) => item.id === strategy)?.label ?? strategy;
 }
 
 function configSummary(chain: FallbackChain) {
@@ -333,6 +430,9 @@ function configSummary(chain: FallbackChain) {
   if (config.synthesizerModel) parts.push(`synthesizer ${config.synthesizerModel}`);
   if (config.judgeModel) parts.push(`judge ${config.judgeModel}`);
   if (config.maxParallel) parts.push(`max ${config.maxParallel} parallel`);
+  if (config.rules?.length) parts.push(`${config.rules.length} rule${config.rules.length === 1 ? "" : "s"}`);
+  if (config.slaBudgetMs) parts.push(`SLA ${config.slaBudgetMs} ms`);
+  if (config.accountPool) parts.push(`pool ${config.accountPool}`);
   if (config.timeoutMs) parts.push(`${Math.round(config.timeoutMs / 1000)}s timeout`);
   return parts.length ? ` · ${parts.join(" · ")}` : "";
 }

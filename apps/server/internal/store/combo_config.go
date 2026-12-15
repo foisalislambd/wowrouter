@@ -3,6 +3,8 @@ package store
 import (
 	"encoding/json"
 	"strings"
+
+	"airoute/server/internal/routeplan"
 )
 
 // ComboConfig carries the extra settings a multi-model combo needs. It is
@@ -33,6 +35,16 @@ type ComboConfig struct {
 	MaxRetries int `json:"maxRetries,omitempty"`
 	// RetryDelayMS is the pause between those retries. 0 means 1000ms.
 	RetryDelayMS int `json:"retryDelayMs,omitempty"`
+	// Rules configures the "rules" strategy: first matching rule's prefer
+	// ordering wins. See routeplan.Rule for the JSON shape.
+	Rules []routeplan.Rule `json:"rules,omitempty"`
+	// SLABudgetMS is the latency budget for the "sla-aware" strategy.
+	// 0 means routeplan.DefaultSLABudgetMS.
+	SLABudgetMS int `json:"slaBudgetMs,omitempty"`
+	// AccountPool names an account pool (see RoutingSettings.Pools); plan
+	// resolution pins each route to the selected pool account when that
+	// account exists for the route's provider.
+	AccountPool string `json:"accountPool,omitempty"`
 }
 
 const (
@@ -47,7 +59,8 @@ const (
 func (c ComboConfig) IsZero() bool {
 	if strings.TrimSpace(c.SynthesizerModel) != "" ||
 		strings.TrimSpace(c.JudgeModel) != "" ||
-		c.TimeoutMS != 0 || c.MaxParallel != 0 || c.MaxRetries != 0 || c.RetryDelayMS != 0 {
+		c.TimeoutMS != 0 || c.MaxParallel != 0 || c.MaxRetries != 0 || c.RetryDelayMS != 0 ||
+		len(c.Rules) != 0 || c.SLABudgetMS != 0 || strings.TrimSpace(c.AccountPool) != "" {
 		return false
 	}
 	for _, template := range c.StepTemplates {
@@ -74,6 +87,26 @@ func (c ComboConfig) validate() error {
 	for _, template := range c.StepTemplates {
 		if len(template) > maxTemplateLen {
 			return errString("step templates must be at most 20000 characters")
+		}
+	}
+	if c.SLABudgetMS < 0 || c.SLABudgetMS > 600000 {
+		return errString("slaBudgetMs must be from 0 to 600000")
+	}
+	if len(c.Rules) > 50 {
+		return errString("rules must have at most 50 entries")
+	}
+	for _, rule := range c.Rules {
+		if !routeplan.ValidateRule(rule) {
+			return errString("rules prefer must be cheapest, fastest, largest-context, or reasoning")
+		}
+		if rule.When.MinContext < 0 {
+			return errString("rules when.minContext must not be negative")
+		}
+		if rule.When.MaxInputPrice != nil && *rule.When.MaxInputPrice < 0 {
+			return errString("rules when.maxInputPrice must not be negative")
+		}
+		if len(rule.When.QueryContains) > 500 {
+			return errString("rules when.queryContains must be at most 500 characters")
 		}
 	}
 	for _, modelID := range []string{c.SynthesizerModel, c.JudgeModel} {

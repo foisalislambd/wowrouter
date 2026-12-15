@@ -110,6 +110,10 @@ func (s *Server) noteAccount(route store.Route) {
 }
 
 func (s *Server) tryChatRoutes(w http.ResponseWriter, r *http.Request, source, keyID string, routes []store.Route, body []byte, started time.Time) {
+	if len(routes) == 0 {
+		s.failChat(w, source, keyID, "", http.StatusBadGateway, "server_error", "upstream_error", "Every model in this combo failed.", started)
+		return
+	}
 	multiModel := false
 	firstID := routes[0].Model.ID
 	for _, route := range routes[1:] {

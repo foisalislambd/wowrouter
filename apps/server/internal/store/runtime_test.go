@@ -28,10 +28,10 @@ func TestFeaturesCacheAndQuota(t *testing.T) {
 	if saved.Compression != "light" || !saved.Cache || !saved.Memory || saved.CacheTTL != 60 {
 		t.Fatalf("features = %+v", saved)
 	}
-	if _, err := s.SaveOIDC(true, "http://example.com", "client", "secret"); err == nil {
+	if _, err := s.SaveOIDC(true, "http://example.com", "client", "secret", []string{"owner@example.com"}, nil); err == nil {
 		t.Fatal("expected public http issuer to be rejected")
 	}
-	pub, err := s.SaveOIDC(true, "http://127.0.0.1:9999", "client", "topsecret")
+	pub, err := s.SaveOIDC(true, "http://127.0.0.1:9999", "client", "topsecret", []string{"owner@example.com"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

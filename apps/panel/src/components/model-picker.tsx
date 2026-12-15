@@ -1,8 +1,7 @@
 import type { Model } from "@/lib/api";
 import { useMemo, useState } from "react";
 
-const field =
-  "h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white";
+const field = "input mt-1.5";
 
 /** Searchable single-model picker over the active chat models. */
 export function ModelPicker({
@@ -30,13 +29,13 @@ export function ModelPicker({
   }, [models, query]);
   return (
     <div className="block text-sm text-gray-700 dark:text-gray-200">
-      <span className="font-medium">{label}</span>
+      <span className="label">{label}</span>
       {value && !open ? (
-        <div className="mt-1 flex items-center justify-between gap-2 rounded-lg border border-gray-200 px-3 py-2 dark:border-gray-700">
-          <span className="truncate font-mono text-xs">{value}</span>
+        <div className="mt-1.5 flex min-h-10 items-center justify-between gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 dark:border-gray-700 dark:bg-white/5">
+          <span className="min-w-0 truncate font-mono text-xs" title={value}>{value}</span>
           <span className="flex shrink-0 gap-2">
-            <button type="button" className="text-xs text-brand-600" onClick={() => setOpen(true)}>Change</button>
-            <button type="button" className="text-xs text-error-500" onClick={() => onChange("")}>Clear</button>
+            <button type="button" className="btn-ghost min-h-8! px-2! text-xs!" onClick={() => setOpen(true)}>Change</button>
+            <button type="button" className="btn-ghost min-h-8! px-2! text-xs! text-error-500!" onClick={() => onChange("")}>Clear</button>
           </span>
         </div>
       ) : (
@@ -47,10 +46,10 @@ export function ModelPicker({
             onFocus={() => setOpen(true)}
             placeholder={placeholder ?? "Search active chat models"}
             aria-label={label}
-            className={`mt-1 ${field}`}
+            className={field}
           />
           {open && matches.length > 0 && (
-            <div className="mt-1 max-h-48 overflow-auto rounded-lg border border-gray-200 dark:border-gray-700">
+            <div className="panel-card mt-1.5 max-h-56 overflow-auto p-1 shadow-lg" role="listbox" aria-label={label}>
               {matches.map((item) => (
                 <button
                   key={item.id}
@@ -60,20 +59,20 @@ export function ModelPicker({
                     setQuery("");
                     setOpen(false);
                   }}
-                  className="block w-full px-3 py-2 text-left text-sm hover:bg-gray-50 dark:hover:bg-white/5"
+                  className="block min-h-11 w-full rounded-lg px-3 py-2 text-left text-sm transition hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none dark:hover:bg-white/5"
                 >
-                  <span className="block text-gray-900 dark:text-white">{item.displayName}</span>
-                  <span className="font-mono text-xs text-gray-500">{item.id}</span>
+                  <span className="block truncate font-medium text-gray-900 dark:text-white">{item.displayName}</span>
+                  <span className="block truncate font-mono text-xs text-gray-500">{item.id}</span>
                 </button>
               ))}
             </div>
           )}
           {open && matches.length === 0 && (
-            <p className="mt-1 text-xs text-gray-500">No active chat models match. Turn a model on from its provider page first.</p>
+            <p className="hint mt-1.5" role="status">No match — turn a model on from its provider page.</p>
           )}
         </>
       )}
-      {hint && <span className="mt-1 block text-xs text-gray-500">{hint}</span>}
+      {hint && <span className="hint mt-1 block">{hint}</span>}
     </div>
   );
 }

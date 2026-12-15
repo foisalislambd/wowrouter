@@ -202,6 +202,7 @@ func runACPTurn(ctx context.Context, opts acpOptions) (string, error) {
 						return "", fmt.Errorf("devin attempted to execute a tool internally; the client must own tool execution")
 					}
 					text.WriteString(delta)
+					emitDelta(ctx, delta)
 					if text.Len() > 1<<20 {
 						return "", fmt.Errorf("devin ACP output exceeded the bridge limit")
 					}

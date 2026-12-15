@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -71,7 +70,7 @@ func kiroChat(ctx context.Context, model, secret string, body []byte) (int, stri
 		if err != nil {
 			return 0, "", err
 		}
-		lastBody, _ = io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		lastBody = streamChunks(ctx, resp.Body, resp.StatusCode, 8<<20, kiroText)
 		resp.Body.Close()
 		lastStatus = resp.StatusCode
 		if resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 404 {

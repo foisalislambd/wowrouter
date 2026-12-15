@@ -31,7 +31,11 @@ func (s *Server) gatewayRerank(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) proxyUpstreamPath(w http.ResponseWriter, r *http.Request, path string) {
-	keyID, ok := s.authorize(w, r)
+	scope := "embeddings"
+	if strings.HasPrefix(path, "/audio/") {
+		scope = "audio"
+	}
+	keyID, ok := s.authorizeScope(w, r, scope)
 	if !ok {
 		return
 	}
@@ -48,6 +52,10 @@ func (s *Server) proxyUpstreamPath(w http.ResponseWriter, r *http.Request, path 
 	route, err := s.Store.ResolveRoute(model)
 	if err != nil {
 		writeOpenAIError(w, http.StatusNotFound, "model not found", "invalid_request_error", "model_not_found")
+		return
+	}
+	if err := s.checkKeyModelProvider(keyID, model, route.Model.ProviderSlug); err != nil {
+		writeKeyPolicyError(w, err)
 		return
 	}
 	route.APIKey = providerCredential(route.Model.ProviderSlug, route.APIKey)
@@ -88,6 +96,10 @@ func (s *Server) proxyUpstreamPath(w http.ResponseWriter, r *http.Request, path 
 	}
 	defer resp.Body.Close()
 	payload, _ := io.ReadAll(io.LimitReader(resp.Body, 25<<20))
+	// Log every completed call: RPM/TPM and budget accounting count
+	// request_logs, so an unlogged success would be unlimited.
+	prompt, completion := openai.UsageFromCompletion(payload)
+	_ = s.addRouteLog(r, store.LogInput{Source: "gateway", RouterKeyID: keyID, ModelID: route.Model.ID, StatusCode: resp.StatusCode, PromptTokens: prompt, CompletionTokens: completion, ErrorMessage: errorMessageFor(resp.StatusCode, payload)})
 	if contentType := resp.Header.Get("Content-Type"); contentType != "" {
 		w.Header().Set("Content-Type", contentType)
 	}

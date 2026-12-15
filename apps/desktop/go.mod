@@ -1,6 +1,6 @@
 module airoute/desktop
 
-go 1.26.5
+go 1.26.12
 
 require (
 	airoute/server v0.0.0

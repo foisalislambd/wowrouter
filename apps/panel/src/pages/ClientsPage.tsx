@@ -13,6 +13,7 @@ export default function ClientsPage() {
   const [routerKey, setRouterKey] = useState("");
   const [confirmWrite, setConfirmWrite] = useState(false);
   const [notice, setNotice] = useState("");
+  const [targetsLoading, setTargetsLoading] = useState(true);
 
   useEffect(() => {
     getClients()
@@ -23,7 +24,8 @@ export default function ClientsPage() {
       .catch((err: Error) => setError(err.message));
     listClientTargets()
       .then((result) => setTargets(result.clients))
-      .catch((err: Error) => setError(err.message));
+      .catch((err: Error) => setError(err.message))
+      .finally(() => setTargetsLoading(false));
   }, []);
 
   async function writeTarget(id: string) {
@@ -56,76 +58,77 @@ export default function ClientsPage() {
   }
 
   return (
-    <div>
+    <div className="page-stack">
       <PanelPageHeader
         title="Clients"
         actions={baseUrl ? <CopyButton text={baseUrl} label="Copy base URL" /> : undefined}
       />
-      {error && <p className="mb-4 text-sm text-error-500">{error}</p>}
-      {notice && <p className="mb-4 text-sm text-success-600">{notice}</p>}
-      <section className="panel-card panel-card-body mb-4 space-y-3">
-        <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Write a config on this computer</h2>
-        <p className="text-sm text-gray-600 dark:text-gray-300">
-          The writer keeps a backup in the data folder and refuses to replace a file that is not valid JSON or TOML. Check the box before it writes.
-        </p>
+      {error && <p className="text-sm text-error-500" role="alert">{error}</p>}
+      {notice && <p className="text-sm text-success-600" role="status">{notice}</p>}
+      <section className="panel-card panel-card-body space-y-3">
+        <h2 className="section-title">Write a config on this computer</h2>
+        <p className="hint">Backs up first; refuses invalid JSON/TOML. Confirm below to write.</p>
+        <label className="label" htmlFor="client-router-key">Router key</label>
         <input
+          id="client-router-key"
           value={routerKey}
           onChange={(event) => setRouterKey(event.target.value)}
           placeholder="Router key, sk-airoute-…"
-          className="h-10 w-full rounded-lg border border-gray-200 bg-white px-3 font-mono text-sm outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-white/5 dark:text-white"
+          className="input font-mono"
         />
-        <label className="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-100">
+        <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm text-gray-800 dark:text-gray-100">
           <input type="checkbox" checked={confirmWrite} onChange={(event) => setConfirmWrite(event.target.checked)} />
           I confirm this may overwrite the client config
         </label>
         <div className="grid gap-3">
+          {targetsLoading ? (
+            <p className="empty-state" role="status">Loading client configs…</p>
+          ) : targets.length === 0 ? (
+            <p className="empty-state">No writable client configs found.</p>
+          ) : null}
           {targets.map((target) => (
-            <div key={target.id} className="rounded-lg border border-gray-100 p-3 dark:border-gray-800">
+            <div key={target.id} className="rounded-xl border border-gray-100 p-3 transition hover:border-gray-200 dark:border-gray-800 dark:hover:border-gray-700">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-sm font-medium text-gray-900 dark:text-white">{target.name}</p>
-                  <p className="font-mono text-xs text-gray-500">{target.path}</p>
+                  <p className="font-mono text-xs break-all text-gray-500">{target.path}</p>
                 </div>
                 <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => writeTarget(target.id)}
-                    className="rounded-lg bg-brand-500 px-3 py-2 text-sm font-medium text-white hover:bg-brand-600"
-                  >
+                  <button type="button" onClick={() => writeTarget(target.id)} className="btn-primary">
                     Write
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => restoreTarget(target.id)}
-                    className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700"
-                  >
+                  <button type="button" onClick={() => restoreTarget(target.id)} className="btn-secondary">
                     Restore
                   </button>
                 </div>
               </div>
-              <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">{target.summary}</p>
+              <p className="hint mt-2">{target.summary}</p>
             </div>
           ))}
         </div>
       </section>
+      <h2 className="section-title">Config snippets</h2>
       <div className="grid gap-4">
+        {clients.length === 0 && !error && (
+          <div className="panel-card"><p className="empty-state">Loading clients…</p></div>
+        )}
         {clients.map((client) => (
           <section key={client.id} className="panel-card panel-card-body">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h2 className="text-sm font-semibold text-gray-900 dark:text-white">{client.name}</h2>
-                <p className="mt-1 max-w-2xl text-sm text-gray-600 dark:text-gray-300">{client.summary}</p>
+                <h3 className="section-title">{client.name}</h3>
+                <p className="hint mt-1 max-w-2xl">{client.summary}</p>
               </div>
               <button
                 type="button"
                 onClick={() => copy(client.id, client.config)}
-                className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700"
+                className="btn-secondary"
               >
                 {copied === client.id ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
                 {copied === client.id ? "Copied" : "Copy"}
               </button>
             </div>
-            <pre className="mt-3 overflow-auto rounded-lg bg-gray-50 p-3 font-mono text-xs text-gray-800 dark:bg-white/5 dark:text-gray-100">{client.config}</pre>
+            <pre className="mt-3 max-h-72 overflow-auto rounded-lg bg-gray-50 p-3 font-mono text-xs leading-5 break-all whitespace-pre-wrap text-gray-800 sm:break-normal sm:whitespace-pre dark:bg-white/5 dark:text-gray-100">{client.config}</pre>
           </section>
         ))}
       </div>

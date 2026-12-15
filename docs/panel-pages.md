@@ -7,7 +7,7 @@ Shared pieces (`PageHeader`, tabs, empty and loading states, confirm dialogs, to
 | Page | Purpose | What you can do |
 | --- | --- | --- |
 | Overview `/` | See whether the router is ready today | Today's requests, cost, errors, and latency; 7-day chart; setup steps; provider health; top models; copy the endpoint. `/onboarding` opens this page |
-| Providers `/providers` | Connect upstream accounts | Search, category chips, ready or needs-setup filter, infinite list. A provider page tests the connection, shows stored-call latency, and links to docs |
+| Providers `/providers` | Connect upstream accounts | Search, category chips, ready or needs-setup filter, infinite list. A provider page tests the connection, shows stored-call latency, and links to docs. The old OmniRoute URL `/dashboard/providers/chatgpt/connect` opens the ChatGPT connect flow |
 | Models `/models` | Find a model id | Search, kind filter, sort by name, price, or provider, and page through the catalog. `/search` opens the search kind |
 | Routing `/routing` | Decide which model runs | Auto profiles, combos with duplicate and delete, quota tab at `/quota` |
 | Endpoints `/endpoints` | Copy the local routes | Route list, and a translator tab at `/translator` for OpenAI and Anthropic JSON |
@@ -26,6 +26,6 @@ Shared pieces (`PageHeader`, tabs, empty and loading states, confirm dialogs, to
 | Local `/memory` | Optional prompt helpers | Memory notes, response cache, and compression preview. All off until Settings enables them |
 | Services `/services` | Bookmarks for other local tools | Opens the URL in the browser. WowRouter does not proxy it |
 | Changelog `/changelog` | Read what shipped | Renders `CHANGELOG.md` |
-| Settings `/settings` | Turn optional pieces on | Password and OIDC stay off by default, sidebar visibility, helpers, and clearing logs with a confirm |
+| Settings `/settings` | Turn optional pieces on | Password and OIDC stay off by default, sidebar visibility, panel language, helpers, and clearing logs with a confirm |
 
 Destructive buttons ask before they run. A toast confirms a save, copy, or delete. Empty lists say what to do next.

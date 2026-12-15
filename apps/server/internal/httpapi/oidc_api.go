@@ -61,8 +61,23 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if _, err := provider.Verifier(&oidc.Config{ClientID: public.ClientID}).Verify(ctx, raw); err != nil {
+	idToken, err := provider.Verifier(&oidc.Config{ClientID: public.ClientID}).Verify(ctx, raw)
+	if err != nil {
 		writeAPIError(w, http.StatusUnauthorized, "OIDC token was not accepted.")
+		return
+	}
+	var claims struct {
+		Email         string `json:"email"`
+		EmailVerified *bool  `json:"email_verified"`
+	}
+	_ = idToken.Claims(&claims)
+	allowList, err := s.Store.OIDCAllowList()
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !allowList.Allows(idToken.Subject, claims.Email, claims.EmailVerified) {
+		writeAPIError(w, http.StatusForbidden, "This OIDC account is not on the panel allow-list.")
 		return
 	}
 	session, expires, err := s.Store.CreateSession(sessionTTL)
@@ -77,16 +92,18 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) saveOIDC(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Enabled      bool   `json:"enabled"`
-		Issuer       string `json:"issuer"`
-		ClientID     string `json:"clientId"`
-		ClientSecret string `json:"clientSecret"`
+		Enabled         bool     `json:"enabled"`
+		Issuer          string   `json:"issuer"`
+		ClientID        string   `json:"clientId"`
+		ClientSecret    string   `json:"clientSecret"`
+		AllowedEmails   []string `json:"allowedEmails"`
+		AllowedSubjects []string `json:"allowedSubjects"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	saved, err := s.Store.SaveOIDC(body.Enabled, body.Issuer, body.ClientID, body.ClientSecret)
+	saved, err := s.Store.SaveOIDC(body.Enabled, body.Issuer, body.ClientID, body.ClientSecret, body.AllowedEmails, body.AllowedSubjects)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, err.Error())
 		return
@@ -94,6 +111,8 @@ func (s *Server) saveOIDC(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enabled": saved.Enabled, "issuer": saved.Issuer, "clientId": saved.ClientID,
 		"hasSecret": saved.HasSecret, "redirectUrl": s.oidcRedirect(r),
+		"allowedEmails": saved.AllowedEmails, "allowedSubjects": saved.AllowedSubjects,
+		"allowListConfigured": saved.AllowListConfigured, "envAllowList": saved.EnvAllowList,
 	})
 }
 
